@@ -360,6 +360,10 @@ impl CodeAtlasApp {
     }
 
     fn reload(&mut self) {
+        // Another file is on its way; what is on screen is about to go.
+        if self.loading.as_ref().is_some_and(|l| !l.reload) {
+            return;
+        }
         let Some(document) = &mut self.document else {
             return;
         };
@@ -471,7 +475,7 @@ impl CodeAtlasApp {
         let Some(document) = &mut self.document else {
             return false;
         };
-        if !self.settings.watch_file {
+        if !self.settings.watch_file || self.loading.is_some() {
             return false;
         }
         if document.checked.elapsed() >= WATCH_INTERVAL {
@@ -745,6 +749,24 @@ mod tests {
         settle(&mut app);
         assert!(app.error.is_none() && app.document.is_some());
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reloading_does_not_cancel_the_file_being_opened() {
+        let temp =
+            |name| std::env::temp_dir().join(format!("codeatlas-{name}{}.js", std::process::id()));
+        let (old, new) = (temp("old"), temp("new"));
+        fs::write(&old, "function a() {}\n").unwrap();
+        fs::write(&new, "function b() {}\n").unwrap();
+        let mut app = CodeAtlasApp::default();
+        app.open(old.clone());
+        settle(&mut app);
+        app.open(new.clone());
+        app.reload();
+        settle(&mut app);
+        assert_eq!(app.document.unwrap().path, new);
+        fs::remove_file(old).unwrap();
+        fs::remove_file(new).unwrap();
     }
 
     #[test]

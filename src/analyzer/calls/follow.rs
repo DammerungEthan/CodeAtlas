@@ -144,6 +144,11 @@ impl Collector<'_> {
         self.class_named(scope, position, name, writes)
     }
 
+    /// The member was given another value, so calls to it lead who knows where.
+    pub(super) fn shadow(&mut self, container: usize, name: String, is_static: bool) {
+        self.members.insert((container, name, is_static), None);
+    }
+
     /// A method of `container` or, failing that, of the classes it extends.
     /// Property values can change at run time, so members are never certain.
     pub(super) fn member(

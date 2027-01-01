@@ -250,6 +250,7 @@ impl Collector<'_> {
                             }
                         }
                     }
+                    self.python_replaced_members(node, scope, target, value);
                     if let Some(value) = value
                         && node.kind() != "augmented_assignment"
                         && !is_lambda
@@ -404,9 +405,23 @@ impl Collector<'_> {
                 self.declare(outer, label.clone(), binding);
             }
             if let Some(class) = class {
-                self.add_member(class.id(), label.clone(), true, id);
-                if !static_method {
-                    self.add_member(class.id(), label, false, id);
+                let property = node
+                    .parent()
+                    .filter(|p| p.kind() == "decorated_definition")
+                    .is_some_and(|p| {
+                        let mut cursor = p.walk();
+                        p.named_children(&mut cursor)
+                            .any(|d| d.kind() == "decorator" && self.text(d).contains("property"))
+                    });
+                if property {
+                    // Calling the name calls what the property gives.
+                    self.shadow(class.id(), label.clone(), true);
+                    self.shadow(class.id(), label, false);
+                } else {
+                    self.add_member(class.id(), label.clone(), true, id);
+                    if !static_method {
+                        self.add_member(class.id(), label, false, id);
+                    }
                 }
             }
         } else if node.kind() == "lambda"
@@ -460,6 +475,65 @@ impl Collector<'_> {
             && let Some(body) = node.child_by_field_name("body")
         {
             self.add_return(id, body, inner);
+        }
+    }
+
+    /// `self.go = callback`, or `go = print` in a class body, replace the
+    /// method `go`.
+    fn python_replaced_members(
+        &mut self,
+        node: Node<'_>,
+        scope: usize,
+        target: Node<'_>,
+        value: Option<Node<'_>>,
+    ) {
+        // A bare annotation assigns nothing.
+        let Some(value) = value else {
+            return;
+        };
+        let mut cursor = target.walk();
+        let targets: Vec<Node<'_>> = match target.kind() {
+            "pattern_list" | "tuple_pattern" => target.named_children(&mut cursor).collect(),
+            _ => vec![target],
+        };
+        let value = self.text(value);
+        for target in targets {
+            if target.kind() == "identifier" {
+                // assignment, statement, block, class.
+                let class = node
+                    .parent()
+                    .and_then(|statement| statement.parent())
+                    .and_then(|block| block.parent())
+                    .filter(|class| class.kind() == "class_definition");
+                let name = self.text(target);
+                // `go = traced(go)` wraps the method itself.
+                let wrapped = value
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| word == name);
+                if let Some(class) = class
+                    && !wrapped
+                {
+                    self.shadow(class.id(), name.clone(), true);
+                    self.shadow(class.id(), name, false);
+                }
+            } else if target.kind() == "attribute"
+                && let Some(object) = target.child_by_field_name("object")
+                && object.kind() == "identifier"
+                && let Some(attribute) = target.child_by_field_name("attribute")
+            {
+                let name = self.text(attribute);
+                if value.contains(&format!(".{name}")) {
+                    continue;
+                }
+                match self.lookup(scope, &self.text(object)) {
+                    Some((_, Binding::Instance(class, _))) => self.shadow(class, name, false),
+                    Some((_, Binding::ClassReceiver(class, _))) => {
+                        self.shadow(class, name.clone(), true);
+                        self.shadow(class, name, false);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 

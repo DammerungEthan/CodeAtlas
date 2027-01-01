@@ -32,7 +32,7 @@
 - Drag and drop does not work on Wayland, and has not been tried by hand on X11 or Windows.
 See the README. Additional implementation limits:
 
-- In JavaScript and Python, a variable is followed only if it is never reassigned, and bases only if there is a single one named in the file. A class attribute that replaces an inherited method with something that is not a function is not noticed.
+- In JavaScript and Python, a variable is followed only if it is never reassigned, and bases only if there is a single one named in the file. A method replaced from outside its class (`store.save = mock`) is still shown as partial.
 - C++ calls through a reassignable function pointer are only partly followed.
 - Cancelling discards the result; the abandoned analysis still runs until it ends.
 - Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.

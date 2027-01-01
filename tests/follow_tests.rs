@@ -64,3 +64,38 @@ fn unclear_classes_are_not_guessed() {
     let shadowed = "class A { go() {} }\nfunction use(A) { const a = new A(); a.go(); }";
     assert_eq!(last(shadowed, Language::JavaScript), None);
 }
+
+#[test]
+fn a_method_replaced_by_something_else_is_not_linked() {
+    let python = [
+        "class A:\n    def __init__(self, cb):\n        self.go = cb\n    def go(self): pass\n    def run(self):\n        self.go()",
+        "class A:\n    def go(self): pass\nclass B(A):\n    go = print\n    def run(self):\n        self.go()",
+        "class A:\n    def go(self): pass\nclass B(A):\n    @property\n    def go(self): return print\n    def run(self):\n        self.go()",
+    ];
+    for source in python {
+        assert_eq!(last(source, Language::Python), None, "{source}");
+    }
+    for source in [
+        "class A { constructor(cb) { this.go = cb; } go() {} run() { this.go(); } }",
+        "class A { go() {} }\nclass B extends A { go = other; run() { this.go(); } }",
+        "class A { go() {} }\nclass B extends A { get go() { return x; } run() { this.go(); } }",
+    ] {
+        assert_eq!(last(source, Language::JavaScript), None, "{source}");
+    }
+}
+
+#[test]
+fn wrapping_a_method_keeps_the_link() {
+    for source in [
+        "class A { constructor() { this.go = this.go.bind(this); } go() {} run() { this.go(); } }",
+        "class A { go = this.go.bind(this); go() {} run() { this.go(); } }",
+    ] {
+        assert_eq!(
+            last(source, Language::JavaScript),
+            partial("A.go"),
+            "{source}"
+        );
+    }
+    let python = "class A:\n    def go(self): pass\n    go = traced(go)\n    def run(self):\n        self.go()";
+    assert_eq!(last(python, Language::Python), partial("A.go"));
+}

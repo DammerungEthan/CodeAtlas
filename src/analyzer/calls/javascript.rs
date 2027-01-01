@@ -117,11 +117,42 @@ impl Collector<'_> {
                 {
                     self.reassign_pattern(scope, left);
                 }
+                // `this.go = callback` replaces the method `go`.
+                if let Some((container, is_static)) = self.scopes[scope].this
+                    && let Some(left) = node.child_by_field_name("left")
+                    && left.kind() == "member_expression"
+                    && left
+                        .child_by_field_name("object")
+                        .is_some_and(|object| object.kind() == "this")
+                    && let Some(property) = left.child_by_field_name("property")
+                {
+                    let name = self.text(property);
+                    let kept = node
+                        .child_by_field_name("right")
+                        .is_some_and(|right| self.text(right).contains(&format!(".{name}")));
+                    if !kept {
+                        self.shadow(container, name, is_static);
+                    }
+                }
                 if node.kind() == "assignment_expression"
                     && let Some(left) = node.child_by_field_name("left")
                     && let Some(right) = node.child_by_field_name("right")
                 {
                     self.value_write(scope, scope, left, right, false);
+                }
+            }
+            "field_definition" => {
+                if let (Some(class), Some(property), Some(value)) = (
+                    node.parent().and_then(|body| body.parent()),
+                    node.child_by_field_name("property"),
+                    node.child_by_field_name("value"),
+                ) && !is_function(unparenthesized(value))
+                {
+                    let name = self.text(property);
+                    // `go = this.go.bind(this)` keeps the method.
+                    if !self.text(value).contains(&format!(".{name}")) {
+                        self.shadow(class.id(), name, has_token(node, "static"));
+                    }
                 }
             }
             "update_expression" => {
@@ -209,12 +240,14 @@ impl Collector<'_> {
                     _ => parent,
                 };
                 let is_static = has_token(node, "static");
-                // Accessors are read as properties, never called by name.
-                if !has_token(node, "get")
-                    && !has_token(node, "set")
-                    && let Some(name) = node.child_by_field_name("name")
-                {
-                    self.add_member(container.id(), self.text(name), is_static, id);
+                if let Some(name) = node.child_by_field_name("name") {
+                    // Accessors are read as properties: calling the name calls
+                    // what they give, and hides any method of a base class.
+                    if has_token(node, "get") || has_token(node, "set") {
+                        self.shadow(container.id(), self.text(name), is_static);
+                    } else {
+                        self.add_member(container.id(), self.text(name), is_static, id);
+                    }
                 }
                 return Some((container.id(), is_static));
             }

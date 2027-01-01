@@ -192,7 +192,7 @@ These programs are small and were written to probe the analyzer, so read the num
 <br>
 
 - A variable holding a function or an object is followed only if it is never reassigned; a base class only if there is a single one, defined in the file. These links are partial.
-- A class attribute that replaces an inherited method with something other than a function is not noticed.
+- A method replaced from outside its class (`store.save = mock`) is still shown as partial.
 - JavaScript `new` expressions and callbacks passed as arguments create no call edges.
 - Python dynamic dispatch and decorators are not resolved. Comprehensions and advanced binding patterns have limited support.
 

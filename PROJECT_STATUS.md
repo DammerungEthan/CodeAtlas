@@ -3,7 +3,9 @@
 **Current phase:** Phase 7 (Release) complete. Version 0.3.0 (prepared, not published).
 
 ## Completed
-- File loading with native dialog and error messages.
+
+- Analysis runs on its own thread, with a notice and a Cancel button when it is slow.
+- Each language implements one `Frontend` trait.- File loading with native dialog and error messages.
 - C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, container elements, overloads by argument count or exact type and limited data flow.
 - Light theme.
 - English and Spanish interface (`src/i18n.rs`) and an About window.
@@ -27,7 +29,8 @@
 ## Known limitations
 - Drag and drop does not work on Wayland, and has not been tried by hand on X11 or Windows.
 See the README. Additional implementation limits:
-- Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
+
+- Cancelling discards the result; the abandoned analysis still runs until it ends.- Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
 - C++: no full preprocessor and only local headers; see the README for what is not resolved.
 - Columns are counted in bytes.
 - The 3D view takes about 23 ms per frame with 2000 functions.

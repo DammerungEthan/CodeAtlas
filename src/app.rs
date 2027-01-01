@@ -10,6 +10,7 @@ use codeatlas::{
     graph::{self, CodeGraph, GraphView, NodeCategory, ViewPreset, petgraph::graph::NodeIndex},
     i18n::{self, tr},
     services::{
+        background::Task,
         file_loader::{self, Stamp},
         settings::{Settings, StartView},
     },
@@ -28,6 +29,8 @@ use crate::{
 const WATCH_INTERVAL: Duration = Duration::from_secs(1);
 /// Matches offered by the graph search.
 const MAX_MATCHES: usize = 8;
+/// Analyses shorter than this finish without announcing themselves.
+const LOADING_NOTICE: Duration = Duration::from_millis(150);
 
 /// The search field of the graph views.
 pub fn find_id() -> egui::Id {
@@ -290,6 +293,14 @@ impl Document {
     }
 }
 
+/// A file being read and analyzed.
+struct Loading {
+    path: PathBuf,
+    reload: bool,
+    started: Instant,
+    task: Task<Result<Document, String>>,
+}
+
 #[derive(Default)]
 pub struct CodeAtlasApp {
     document: Option<Document>,
@@ -299,6 +310,9 @@ pub struct CodeAtlasApp {
     settings_path: Option<PathBuf>,
     settings_open: bool,
     about_open: bool,
+    /// Wakes the interface when an analysis ends.
+    context: Option<egui::Context>,
+    loading: Option<Loading>,
 }
 
 impl CodeAtlasApp {
@@ -313,6 +327,7 @@ impl CodeAtlasApp {
         Self {
             settings,
             settings_path,
+            context: Some(cc.egui_ctx.clone()),
             ..Self::default()
         }
     }
@@ -341,12 +356,76 @@ impl CodeAtlasApp {
     }
 
     fn open(&mut self, path: PathBuf) {
-        match Document::open(path) {
+        self.load(path, false);
+    }
+
+    fn reload(&mut self) {
+        let Some(document) = &mut self.document else {
+            return;
+        };
+        // The offer to reload is taken; the new version has its own stamp.
+        document.dismiss_change();
+        let path = document.path.clone();
+        self.load(path, true);
+    }
+
+    /// Analyzes on another thread, replacing whatever was being loaded.
+    fn load(&mut self, path: PathBuf, reload: bool) {
+        let context = self.context.clone();
+        let job = {
+            let path = path.clone();
+            move || Document::open(path)
+        };
+        let wake = move || {
+            if let Some(context) = context {
+                context.request_repaint();
+            }
+        };
+        match Task::spawn(job, wake) {
+            Ok(task) => {
+                self.loading = Some(Loading {
+                    path,
+                    reload,
+                    started: Instant::now(),
+                    task,
+                });
+            }
+            Err(error) => self.error = Some(format!("{}: {error}", path.display())),
+        }
+    }
+
+    /// Takes the analysis if it has ended.
+    fn collect(&mut self) {
+        let Some(result) = self.loading.as_ref().and_then(|l| l.task.poll()) else {
+            return;
+        };
+        self.finish(result);
+    }
+
+    fn finish(&mut self, result: Option<Result<Document, String>>) {
+        let Some(loading) = self.loading.take() else {
+            return;
+        };
+        let result = result.unwrap_or_else(|| {
+            Err(trf!(
+                "{}: the analysis stopped unexpectedly",
+                "{}: el análisis se detuvo inesperadamente",
+                loading.path.display()
+            ))
+        });
+        match result {
             Ok(mut document) => {
-                document.prefer(&self.settings);
-                // Panel sizes are the reader's choice, whatever the file.
-                if let Some(old) = &self.document {
-                    document.zoom = old.zoom;
+                // The language may have changed meanwhile.
+                document.translate();
+                match &mut self.document {
+                    Some(old) if loading.reload => document.continue_from(old),
+                    old => {
+                        document.prefer(&self.settings);
+                        // Panel sizes are the reader's choice, whatever the file.
+                        if let Some(old) = old {
+                            document.zoom = old.zoom;
+                        }
+                    }
                 }
                 self.document = Some(document);
                 self.error = None;
@@ -356,20 +435,34 @@ impl CodeAtlasApp {
         }
     }
 
-    fn reload(&mut self) {
-        let Some(old) = &mut self.document else {
+    /// Announces a long analysis and offers to abandon it.
+    fn show_loading(&mut self, ui: &mut egui::Ui) {
+        let Some(loading) = &self.loading else {
             return;
         };
-        match Document::open(old.path.clone()) {
-            Ok(mut document) => {
-                document.continue_from(old);
-                self.document = Some(document);
-                self.error = None;
-            }
-            Err(message) => {
-                old.dismiss_change();
-                self.error = Some(message);
-            }
+        let elapsed = loading.started.elapsed();
+        if elapsed < LOADING_NOTICE {
+            ui.ctx().request_repaint_after(LOADING_NOTICE - elapsed);
+            return;
+        }
+        let name = loading.path.file_name().unwrap_or_default();
+        let cancel = egui::Panel::top("loading")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spinner();
+                    ui.label(trf!(
+                        "Analyzing {}… {} s",
+                        "Analizando {}… {} s",
+                        name.to_string_lossy(),
+                        elapsed.as_secs()
+                    ));
+                    ui.button(tr("Cancel", "Cancelar")).clicked()
+                })
+                .inner
+            })
+            .inner;
+        if cancel {
+            self.loading = None;
         }
     }
 
@@ -430,6 +523,7 @@ impl CodeAtlasApp {
 
 impl eframe::App for CodeAtlasApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.collect();
         // Panel order matters: the central panel takes the remaining space.
         let toolbar = egui::Panel::top("toolbar")
             .show(ui, |ui| {
@@ -452,6 +546,7 @@ impl eframe::App for CodeAtlasApp {
             document.source.set_light(!ui.visuals().dark_mode);
         }
 
+        self.show_loading(ui);
         let reload_offered = self.watch_file(ui);
         let (reload_key, key_action) = self.shortcuts(ui.ctx());
 
@@ -583,6 +678,12 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// Waits for the analysis, as a few frames of the interface would.
+    fn settle(app: &mut CodeAtlasApp) {
+        let result = app.loading.as_ref().and_then(|l| l.task.wait());
+        app.finish(result);
+    }
+
     fn node(document: &Document, name: &str) -> NodeIndex {
         document
             .graph
@@ -597,6 +698,7 @@ mod tests {
         fs::write(&path, "function a() { b(); }\nfunction b() {}\n").unwrap();
         let mut app = CodeAtlasApp::default();
         app.open(path.clone());
+        settle(&mut app);
         let document = app.document.as_mut().unwrap();
         document.perform(Action::SetMode(ViewMode::Space));
         document.view.filters.external = false;
@@ -612,6 +714,7 @@ mod tests {
         document.check_file();
         assert!(document.changed);
         app.reload();
+        settle(&mut app);
 
         let document = app.document.as_ref().unwrap();
         assert!(!document.changed);
@@ -622,8 +725,26 @@ mod tests {
         // A failed reload keeps what was on screen.
         fs::remove_file(&path).unwrap();
         app.reload();
+        settle(&mut app);
         assert!(app.error.is_some());
         assert_eq!(app.document.unwrap().graph.node_count(), 3);
+    }
+
+    #[test]
+    fn a_newer_or_cancelled_load_discards_the_earlier_one() {
+        let path = std::env::temp_dir().join(format!("codeatlas-l{}.js", std::process::id()));
+        fs::write(&path, "function a() {}\n").unwrap();
+        let mut app = CodeAtlasApp::default();
+        app.open(PathBuf::from("does-not-exist.js"));
+        app.open(path.clone());
+        settle(&mut app);
+        assert!(app.error.is_none() && app.document.is_some());
+
+        app.open(PathBuf::from("does-not-exist.js"));
+        app.loading = None;
+        settle(&mut app);
+        assert!(app.error.is_none() && app.document.is_some());
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

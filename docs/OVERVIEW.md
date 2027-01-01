@@ -86,8 +86,10 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | --- | --- |
 | `mod.rs` | Defines what the module offers |
 | `parser.rs` | Runs Tree-sitter, walks the tree and records syntax errors |
+| `frontend.rs` | What each language provides to the shared analysis |
 | `functions.rs` | Recognizes functions and methods; gets name and parameters |
 | `calls.rs` | Tracks scopes and decides which function each call refers to |
+| `calls/javascript.rs` | JavaScript scopes and calls |
 | `python.rs` | Python functions and parameters |
 | `calls/python.rs` | Python scopes and calls |
 | `cpp.rs` | C++ functions, declarators and parameters |
@@ -122,6 +124,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | --- | --- |
 | `mod.rs` | Declares the services |
 | `file_loader.rs` | Reads the file and explains failures (missing, not UTF-8, etc.) |
+| `background.rs` | Runs the analysis on another thread |
 | `settings.rs` | Saves and reads the settings |
 
 ### `src/editor/`: source view

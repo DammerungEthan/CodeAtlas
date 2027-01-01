@@ -86,8 +86,10 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | --- | --- |
 | `mod.rs` | Define lo que el módulo ofrece |
 | `parser.rs` | Usa Tree-sitter, recorre el árbol y registra errores de sintaxis |
+| `frontend.rs` | Lo que cada lenguaje debe aportar al análisis común |
 | `functions.rs` | Reconoce funciones y métodos; obtiene nombre y parámetros |
 | `calls.rs` | Lleva la cuenta de los ámbitos y decide a qué función apunta cada llamada |
+| `calls/javascript.rs` | Ámbitos y llamadas de JavaScript |
 | `python.rs` | Funciones y parámetros de Python |
 | `calls/python.rs` | Ámbitos y llamadas de Python |
 | `cpp.rs` | Funciones, declaradores y parámetros de C++ |
@@ -122,6 +124,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | --- | --- |
 | `mod.rs` | Declara los servicios |
 | `file_loader.rs` | Lee el archivo y explica los errores (no existe, no es UTF-8, etc.) |
+| `background.rs` | Ejecuta el análisis en otro hilo |
 | `settings.rs` | Guarda y lee los ajustes |
 
 ### `src/editor/`: vista del código

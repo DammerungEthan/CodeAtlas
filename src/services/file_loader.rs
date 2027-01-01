@@ -1,6 +1,6 @@
 //! Reads source code files from disk.
 
-use std::{fmt, fs, io, path::Path};
+use std::{fmt, fs, io, path::Path, time::SystemTime};
 
 #[derive(Debug)]
 pub enum LoadError {
@@ -24,6 +24,15 @@ impl fmt::Display for LoadError {
 }
 
 impl std::error::Error for LoadError {}
+
+/// Identifies one saved version of a file.
+pub type Stamp = (SystemTime, u64);
+
+/// `None` while the file cannot be inspected, as when an editor is replacing it.
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
 
 /// Returns the file contents without a leading byte order mark.
 pub fn load(path: &Path) -> Result<String, LoadError> {

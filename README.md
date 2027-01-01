@@ -55,6 +55,9 @@ Open one to see what reaches it, where its results go, its parameters and return
 
 - **Click a function** to highlight its neighbors, jump to its source and inspect parameters, returns and relationships.
 - **Pan, zoom and drag** nodes; fit to screen or reset the layout.
+- **Zoom each panel on its own** with its - and + buttons.
+- **Find any node** by name (Ctrl+F) and **focus** on it and its neighbors (F).
+- **Stays current:** it notices when the file is saved and offers to reload it (F5).
 - **Syntax highlighting** with line navigation from the inspector.
 - **Honest results:** dashed lines mark whatever could not be fully established.
 - **Broken files welcome:** syntax errors are listed and the rest is still analyzed.
@@ -78,11 +81,11 @@ Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XD
 
 ## Quick start
 
-1. Click **Open file…** and choose a `.js`, `.mjs`, `.cjs` or `.py` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
+1. Click **Open file…** (or drag a file onto the window) and choose a `.js`, `.mjs`, `.cjs` or `.py` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
    Files with other extensions or no extension use the JavaScript parser.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
 3. Click a node to inspect it; double click it to open its page.
-4. Switch between **2D graph**, **3D graph** and **Functions** in the top bar. In 3D, dragging rotates and right or Shift dragging moves.
+4. Switch between **2D graph**, **3D graph** and **Functions** in the top bar. In 3D, dragging rotates, right or Shift dragging moves, and **Angle**, **Front** and **Above** set the view.
 
 ## Build from source
 
@@ -117,6 +120,7 @@ Every relationship carries a confidence level:
 - Calls on constructed instances, inherited methods and `super` are not resolved.
 - Data flow does not follow transformed values (`a() + 1`, `x.items`), object or array contents, or undeclared globals, and ignores loop order.
 - With any syntax error in the file, nothing is reported as a resolved call.
+- Dragging files onto the window does not work on Wayland, which the windowing library does not support yet.
 - Analysis runs on the interface thread, so very large files stall the window.
 - Large graphs get dense; the layouts do not minimize edge crossings.
 - The 3D view is drawn on the processor and is not fluid with thousands of functions.

@@ -32,6 +32,15 @@ pub struct GraphResponse {
     pub open: Option<NodeIndex>,
 }
 
+/// Fixed camera angles of the 3D view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewPreset {
+    Angle,
+    Front,
+    /// Looking down; straight down, the rows of a depth would hide each other.
+    Above,
+}
+
 pub fn edge_color(kind: EdgeKind) -> Color32 {
     match kind {
         EdgeKind::Call => Color32::from_rgb(100, 160, 255),
@@ -90,6 +99,7 @@ pub struct GraphView {
     positions3: Vec<Vec3>,
     camera: Camera,
     fit3_requested: bool,
+    focus_requested: bool,
     /// Draw the graph in perspective.
     pub three_d: bool,
     pub selected: Option<NodeIndex>,
@@ -123,6 +133,7 @@ impl GraphView {
             positions3: layout3d(graph),
             camera: Camera::default(),
             fit3_requested: true,
+            focus_requested: false,
             three_d: false,
             selected: None,
             filters: Filters::default(),
@@ -139,6 +150,61 @@ impl GraphView {
     }
 
     /// Restores the initial layout, centered at 100 % zoom.
+    /// Magnifies the graph around the middle of its panel.
+    pub fn zoom_by(&mut self, factor: f32) {
+        if self.three_d {
+            self.camera.zoom(factor);
+        } else {
+            let zoom = (self.zoom * factor).clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+            self.pan *= zoom / self.zoom;
+            self.zoom = zoom;
+        }
+    }
+
+    /// Brings the selected node and its neighbors close, on the next frame.
+    pub fn focus(&mut self) {
+        self.focus_requested = true;
+    }
+
+    /// Turns the 3D camera to a fixed angle and fits the graph.
+    pub fn look(&mut self, preset: ViewPreset) {
+        let (yaw, pitch) = match preset {
+            ViewPreset::Angle => (Camera::default().yaw, Camera::default().pitch),
+            ViewPreset::Front => (0.0, 0.0),
+            ViewPreset::Above => (0.0, 0.65),
+        };
+        self.camera.yaw = yaw;
+        self.camera.pitch = pitch;
+        self.fit3_requested = true;
+    }
+
+    /// Keeps the way the previous version of the file was being looked at.
+    pub fn adopt(&mut self, old: &GraphView) {
+        self.filters = old.filters;
+        self.three_d = old.three_d;
+        self.pan = old.pan;
+        self.zoom = old.zoom;
+        self.fit_requested = old.fit_requested;
+        self.camera = old.camera;
+        self.fit3_requested = old.fit3_requested;
+    }
+
+    /// The selected node and its neighbors, when a focus has been requested.
+    fn take_focus(&mut self, graph: &CodeGraph) -> Option<Vec<NodeIndex>> {
+        let requested = std::mem::take(&mut self.focus_requested);
+        let selected = self.selected.filter(|_| requested)?;
+        let (incoming, outgoing) = self.related(graph);
+        Some(
+            graph
+                .node_indices()
+                .filter(|&n| {
+                    let i = n.index();
+                    n == selected || (self.visible(graph, n) && (incoming[i] || outgoing[i]))
+                })
+                .collect(),
+        )
+    }
+
     pub fn reset(&mut self, graph: &CodeGraph) {
         if self.three_d {
             self.positions3 = layout3d(graph);
@@ -180,6 +246,11 @@ impl GraphView {
                 (self.zoom, self.pan) = fit_transform(area, rect.size());
             }
             self.fit_requested = false;
+        }
+        if let Some(nodes) = self.take_focus(graph)
+            && let Some(area) = bounds(nodes.iter().map(|n| self.positions[n.index()]))
+        {
+            (self.zoom, self.pan) = fit_transform(area, rect.size());
         }
         let mut result = GraphResponse {
             selection_changed: self.interact(ui, graph, rect, &response),
@@ -274,13 +345,17 @@ impl GraphView {
 
     /// Which nodes lead to, and follow from, the selected one.
     fn related(&self, graph: &CodeGraph) -> (Vec<bool>, Vec<bool>) {
+        self.related_to(graph, self.selected)
+    }
+
+    fn related_to(&self, graph: &CodeGraph, focus: Option<NodeIndex>) -> (Vec<bool>, Vec<bool>) {
         let mut incoming = vec![false; graph.node_count()];
         let mut outgoing = vec![false; graph.node_count()];
         for link in self.links.iter().filter(|l| self.filters.shows(l.kind)) {
-            if Some(link.to) == self.selected {
+            if Some(link.to) == focus {
                 incoming[link.from.index()] = true;
             }
-            if Some(link.from) == self.selected {
+            if Some(link.from) == focus {
                 outgoing[link.to.index()] = true;
             }
         }
@@ -441,7 +516,7 @@ fn fit_transform(area: Rect, viewport: Vec2) -> (f32, Vec2) {
 /// a large graph unusable.
 fn dash_length(points: &[Pos2], preferred: f32) -> f32 {
     let length: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
-    preferred.max(length / 80.0)
+    preferred.max(length / 50.0)
 }
 
 fn edge_curve(from: Pos2, to: Pos2, kind: EdgeKind) -> [Pos2; 4] {
@@ -565,6 +640,72 @@ mod tests {
             frame(&ctx, &mut view, &graph, press, 0.3);
             let response = frame(&ctx, &mut view, &graph, release, 0.35);
             assert_eq!(response.open, Some(node), "double click, three_d={three_d}");
+        }
+    }
+
+    #[test]
+    fn focusing_centers_the_selection_in_both_modes() {
+        let graph = sample_graph();
+        for three_d in [false, true] {
+            let ctx = egui::Context::default();
+            let mut view = GraphView::new(&graph);
+            view.three_d = three_d;
+            frame(&ctx, &mut view, &graph, vec![], 0.0);
+            // A node without neighbors ends up in the middle of the panel.
+            let lonely = graph
+                .node_indices()
+                .find(|&n| graph.neighbors_undirected(n).count() == 1)
+                .expect("a leaf");
+            view.selected = Some(lonely);
+            let neighbor = graph.neighbors_undirected(lonely).next().expect("neighbor");
+            view.focus();
+            frame(&ctx, &mut view, &graph, vec![], 0.1);
+            let a = view.screen_position(lonely).expect("on screen");
+            let b = view.screen_position(neighbor).expect("on screen");
+            let middle = a.lerp(b, 0.5);
+            assert!(
+                middle.distance(pos2(500.0, 350.0)) < 80.0,
+                "three_d={three_d} {middle:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn zooming_moves_nodes_away_from_the_middle_in_both_modes() {
+        let graph = sample_graph();
+        for three_d in [false, true] {
+            let ctx = egui::Context::default();
+            let mut view = GraphView::new(&graph);
+            view.three_d = three_d;
+            frame(&ctx, &mut view, &graph, vec![], 0.0);
+            let middle = pos2(500.0, 350.0);
+            let node = graph.node_indices().next().expect("node");
+            let before = view
+                .screen_position(node)
+                .expect("on screen")
+                .distance(middle);
+            view.zoom_by(1.2);
+            let after = view
+                .screen_position(node)
+                .expect("on screen")
+                .distance(middle);
+            assert!(after > before, "three_d={three_d} {before} {after}");
+        }
+    }
+
+    #[test]
+    fn preset_angles_keep_every_node_on_screen() {
+        let graph = sample_graph();
+        let ctx = egui::Context::default();
+        let mut view = GraphView::new(&graph);
+        view.three_d = true;
+        for preset in [ViewPreset::Front, ViewPreset::Above, ViewPreset::Angle] {
+            view.look(preset);
+            frame(&ctx, &mut view, &graph, vec![], 0.0);
+            for node in graph.node_indices() {
+                let at = view.screen_position(node).expect("visible");
+                assert!(at.x > 0.0 && at.x < 1000.0 && at.y > 0.0 && at.y < 700.0);
+            }
         }
     }
 

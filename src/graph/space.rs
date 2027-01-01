@@ -9,9 +9,10 @@ use super::{CodeGraph, layout::layout};
 
 /// Distance between consecutive call depths.
 const LAYER_SPACING: f32 = 300.0;
-/// Controls how far apart the nodes of one depth are.
-const DISC_SPACING: f32 = 145.0;
-const GOLDEN_ANGLE: f32 = 2.399_963;
+/// Vertical and depth distance between the nodes of one call depth.
+const ROW_SPACING: f32 = 90.0;
+const COLUMN_SPACING: f32 = 260.0;
+const MAX_ROWS: usize = 9;
 /// Points closer to the camera than this are not drawn.
 const NEAR: f32 = 60.0;
 const MAX_PITCH: f32 = 1.45;
@@ -72,8 +73,8 @@ impl Mul<f32> for Vec3 {
     }
 }
 
-/// Deterministic positions: call depth along x, and the nodes of each depth
-/// spread over a disc in the y–z plane.
+/// Deterministic positions: call depth along x, and the nodes of each depth on
+/// a wall of rows (y) and columns (z), in the order of the 2D layout.
 pub fn layout3d(graph: &CodeGraph) -> Vec<Vec3> {
     let flat = layout(graph);
     let mut order: Vec<usize> = (0..flat.len()).collect();
@@ -93,19 +94,108 @@ pub fn layout3d(graph: &CodeGraph) -> Vec<Vec3> {
             .iter()
             .take_while(|&&n| flat[n].0 == x)
             .count();
+        // Very crowded walls grow upwards too, so they stay roughly square.
+        let square = (count as f32 * ROW_SPACING / COLUMN_SPACING).sqrt().ceil() as usize;
+        let rows = MAX_ROWS.max(square).min(count);
+        let columns = count.div_ceil(rows);
         for (i, &node) in order[start..start + count].iter().enumerate() {
-            let radius = DISC_SPACING * (i as f32).sqrt();
-            let angle = i as f32 * GOLDEN_ANGLE;
+            let (column, row) = (i / rows, i % rows);
+            let in_column = rows.min(count - column * rows);
             positions[node] = Vec3::new(
                 layer as f32 * LAYER_SPACING,
-                radius * angle.sin() * 0.85,
-                radius * angle.cos(),
+                (row as f32 - (in_column - 1) as f32 / 2.0) * ROW_SPACING,
+                (column as f32 - (columns - 1) as f32 / 2.0) * COLUMN_SPACING,
             );
         }
         start += count;
         layer += 1;
     }
     positions
+}
+
+/// Which side of a box a face is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Face {
+    pub side: Side,
+    /// In order around the face.
+    pub corners: [Vec3; 4],
+    pub normal: Vec3,
+}
+
+impl Face {
+    /// Whether the face looks towards a viewer at `eye`.
+    pub fn faces(&self, eye: Vec3) -> bool {
+        let to_eye = eye - self.corners[0];
+        self.normal.x * to_eye.x + self.normal.y * to_eye.y + self.normal.z * to_eye.z > 0.0
+    }
+}
+
+/// The faces of an axis-aligned box given its half extents. The front is the
+/// side facing a camera that has not been rotated.
+pub fn box_faces(center: Vec3, half: Vec3) -> [Face; 6] {
+    let at = |x: f32, y: f32, z: f32| center + Vec3::new(x * half.x, y * half.y, z * half.z);
+    let face = |side, normal: Vec3, corners: [(f32, f32, f32); 4]| Face {
+        side,
+        normal,
+        corners: corners.map(|(x, y, z)| at(x, y, z)),
+    };
+    [
+        face(
+            Side::Front,
+            Vec3::new(0.0, 0.0, -1.0),
+            [
+                (-1., -1., -1.),
+                (1., -1., -1.),
+                (1., 1., -1.),
+                (-1., 1., -1.),
+            ],
+        ),
+        face(
+            Side::Back,
+            Vec3::new(0.0, 0.0, 1.0),
+            [(1., -1., 1.), (-1., -1., 1.), (-1., 1., 1.), (1., 1., 1.)],
+        ),
+        face(
+            Side::Left,
+            Vec3::new(-1.0, 0.0, 0.0),
+            [
+                (-1., -1., 1.),
+                (-1., -1., -1.),
+                (-1., 1., -1.),
+                (-1., 1., 1.),
+            ],
+        ),
+        face(
+            Side::Right,
+            Vec3::new(1.0, 0.0, 0.0),
+            [(1., -1., -1.), (1., -1., 1.), (1., 1., 1.), (1., 1., -1.)],
+        ),
+        face(
+            Side::Top,
+            Vec3::new(0.0, -1.0, 0.0),
+            [
+                (-1., -1., 1.),
+                (1., -1., 1.),
+                (1., -1., -1.),
+                (-1., -1., -1.),
+            ],
+        ),
+        face(
+            Side::Bottom,
+            Vec3::new(0.0, 1.0, 0.0),
+            [(-1., 1., -1.), (1., 1., -1.), (1., 1., 1.), (-1., 1., 1.)],
+        ),
+    ]
 }
 
 /// Orbits around `target` at `distance`.
@@ -132,7 +222,7 @@ impl Default for Camera {
         Self {
             target: Vec3::default(),
             yaw: -0.6,
-            pitch: 0.4,
+            pitch: 0.42,
             distance: 1200.0,
         }
     }
@@ -159,6 +249,11 @@ impl Camera {
         let y = v.y * cp + v.z * sp;
         let z = -v.y * sp + v.z * cp;
         Vec3::new(v.x * cy + z * sy, y, -v.x * sy + z * cy)
+    }
+
+    /// Where the viewer is.
+    pub fn eye(&self) -> Vec3 {
+        self.target + self.unrotate(Vec3::new(0.0, 0.0, -self.distance))
     }
 
     /// `None` for points behind or too close to the camera.
@@ -191,8 +286,8 @@ impl Camera {
         self.distance = (self.distance / factor).clamp(150.0, 60_000.0);
     }
 
-    /// Centers on the points and moves back until all of them, padded by
-    /// `margin` world units, are inside a viewport of the given size.
+    /// Moves back until every point, padded by `margin` world units, is inside
+    /// a viewport of the given size, with the projection centered in it.
     pub fn fit(&mut self, points: &[Vec3], margin: (f32, f32), width: f32, height: f32) {
         let Some(&first) = points.first() else {
             return;
@@ -204,15 +299,35 @@ impl Camera {
             )
         });
         self.target = (low + high) * 0.5;
+        // Perspective makes the middle of the box differ from the middle of the
+        // picture, so the target is corrected a few times.
+        for _ in 0..8 {
+            self.distance = self.distance_for(points, margin, width, height);
+            let (mut left, mut right, mut top, mut bottom) =
+                (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for p in points.iter().filter_map(|&p| self.project(p, height)) {
+                left = left.min(p.x);
+                right = right.max(p.x);
+                top = top.min(p.y);
+                bottom = bottom.max(p.y);
+            }
+            if left <= right {
+                self.pan(-(left + right) / 2.0, -(top + bottom) / 2.0, height);
+            }
+        }
+        self.distance = self.distance_for(points, margin, width, height);
+    }
+
+    fn distance_for(&self, points: &[Vec3], margin: (f32, f32), width: f32, height: f32) -> f32 {
         let focal = Self::focal(height);
         let half = (width.max(2.0) / 2.0, height.max(2.0) / 2.0);
         // Never closer than the distance that shows nodes at their 2D size.
-        self.distance = points.iter().fold(focal, |distance, &p| {
+        points.iter().fold(focal, |distance, &p| {
             let v = self.rotate(p - self.target);
             distance
                 .max((v.x.abs() + margin.0) * focal / half.0 - v.z)
                 .max((v.y.abs() + margin.1) * focal / half.1 - v.z)
-        });
+        })
     }
 }
 
@@ -233,6 +348,33 @@ mod tests {
         };
         let p = Vec3::new(10.0, -20.0, 30.0);
         assert!(close(camera.unrotate(camera.rotate(p)), p));
+    }
+
+    #[test]
+    fn a_box_shows_the_faces_turned_to_the_viewer() {
+        let seen = |camera: Camera| -> Vec<Side> {
+            box_faces(Vec3::default(), Vec3::new(95.0, 22.0, 30.0))
+                .iter()
+                .filter(|f| f.faces(camera.eye()))
+                .map(|f| f.side)
+                .collect()
+        };
+        let straight = Camera {
+            yaw: 0.0,
+            pitch: 0.0,
+            ..Camera::default()
+        };
+        assert_eq!(seen(straight), [Side::Front]);
+        assert_eq!(
+            seen(Camera::default()),
+            [Side::Front, Side::Right, Side::Top]
+        );
+        let behind = Camera {
+            yaw: std::f32::consts::PI,
+            pitch: 0.0,
+            ..Camera::default()
+        };
+        assert_eq!(seen(behind), [Side::Back]);
     }
 
     #[test]
@@ -269,6 +411,41 @@ mod tests {
             for &p in &points {
                 let s = camera.project(p, 500.0).expect("visible");
                 assert!(s.x.abs() <= 400.5 && s.y.abs() <= 250.5, "{s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn fit_centers_the_picture() {
+        let points: Vec<Vec3> = (0..30)
+            .map(|i| {
+                let i = i as f32;
+                Vec3::new(i * 100.0, i * i, (i * 1.3).sin() * 500.0)
+            })
+            .collect();
+        let mut camera = Camera::default();
+        camera.fit(&points, (0.0, 0.0), 900.0, 600.0);
+        let projected: Vec<_> = points
+            .iter()
+            .map(|&p| camera.project(p, 600.0).expect("visible"))
+            .collect();
+        let middle = |values: Vec<f32>| {
+            let low = values.iter().copied().fold(f32::MAX, f32::min);
+            let high = values.iter().copied().fold(f32::MIN, f32::max);
+            (low + high) / 2.0
+        };
+        assert!(middle(projected.iter().map(|p| p.x).collect()).abs() < 5.0);
+        assert!(middle(projected.iter().map(|p| p.y).collect()).abs() < 5.0);
+    }
+
+    #[test]
+    fn crowded_depths_keep_their_nodes_apart() {
+        let source: String = (0..60).map(|i| format!("function f{i}() {{}}\n")).collect();
+        let graph = crate::graph::build(&crate::analyzer::analyze(&source).unwrap());
+        let positions = layout3d(&graph);
+        for (i, &a) in positions.iter().enumerate() {
+            for &b in &positions[i + 1..] {
+                assert!((a - b).length() >= ROW_SPACING - 0.1);
             }
         }
     }

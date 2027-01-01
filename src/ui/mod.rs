@@ -6,3 +6,4 @@ pub mod inspector;
 pub mod sidebar;
 pub mod theme;
 pub mod toolbar;
+pub mod zoom;

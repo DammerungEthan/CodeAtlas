@@ -1,8 +1,10 @@
 //! Perspective view of the graph, drawn back to front with `egui::Painter`.
 
+use std::sync::Arc;
+
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke,
-    StrokeKind, Vec2,
+    self, Align2, Color32, FontId, Galley, Mesh, PointerButton, Pos2, Rect, Sense, Shape, Stroke,
+    Vec2, epaint::Vertex,
 };
 use petgraph::graph::NodeIndex;
 
@@ -10,14 +12,77 @@ use super::{
     GraphResponse, GraphView, INCOMING, Link, NODE_SIZE, OUTGOING, category_colors, dash_length,
     edge_color, label,
 };
-use crate::graph::{CodeGraph, EdgeKind, space::Vec3};
+use crate::graph::{
+    CodeGraph, EdgeKind,
+    space::{Face, Side, Vec3, box_faces},
+};
 
-const SEGMENTS: usize = 20;
+const MAX_SEGMENTS: usize = 18;
+const MIN_SEGMENTS: usize = 6;
+/// With more edges than this, detail nobody can make out is left out.
+const CROWDED: usize = 1500;
 const GRID_LINES: usize = 12;
+
+/// Thickness of a node block, in world units.
+const NODE_DEPTH: f32 = 60.0;
+/// World height of the label on a block.
+const LABEL_SIZE: f32 = 16.0;
+/// Labels are rasterized larger than shown, so slanted letters stay smooth.
+const OVERSAMPLE: f32 = 1.5;
+
+fn half_size() -> Vec3 {
+    Vec3::new(NODE_SIZE.x / 2.0, NODE_SIZE.y / 2.0, NODE_DEPTH / 2.0)
+}
+
+/// A node block as seen this frame.
+struct Block {
+    center: Vec3,
+    /// Enlargement that keeps distant blocks legible.
+    grow: f32,
+    /// The faces turned to the viewer and their outlines on screen.
+    faces: Vec<(Face, [Pos2; 4])>,
+    bounds: Rect,
+    depth: f32,
+    scale: f32,
+}
+
+impl Block {
+    fn contains(&self, point: Pos2) -> bool {
+        self.faces.iter().any(|(_, quad)| {
+            let mut sides = (0..4).map(|i| {
+                let (a, b) = (quad[i], quad[(i + 1) % 4]);
+                (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)
+            });
+            let first = sides.next().unwrap_or(0.0);
+            sides.all(|s| s * first >= 0.0)
+        })
+    }
+}
+
+/// Whether a quad is thinner than a couple of points.
+fn is_sliver(quad: &[Pos2; 4]) -> bool {
+    let (mut twice_area, mut longest) = (0.0, 0.0_f32);
+    for i in 0..4 {
+        let (a, b) = (quad[i], quad[(i + 1) % 4]);
+        twice_area += a.x * b.y - b.x * a.y;
+        longest = longest.max(a.distance(b));
+    }
+    twice_area.abs() / 2.0 < longest * 2.0
+}
+
+/// Mixes two opaque colors.
+fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    let channel = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t) as u8;
+    Color32::from_rgb(
+        channel(from.r(), to.r()),
+        channel(from.g(), to.g()),
+        channel(from.b(), to.b()),
+    )
+}
 
 enum Item<'a> {
     Edge(&'a Link, Vec<Pos2>),
-    Node(NodeIndex, Rect, f32),
+    Node(NodeIndex, &'a Block),
 }
 
 impl GraphView {
@@ -27,20 +92,47 @@ impl GraphView {
             .map(|p| (rect.center() + egui::vec2(p.x, p.y), p.depth, p.scale))
     }
 
-    fn node_rect(&self, rect: Rect, node: NodeIndex) -> Option<(Rect, f32, f32)> {
-        let (center, depth, scale) = self.project(rect, self.positions3[node.index()])?;
+    fn node_block(&self, rect: Rect, node: NodeIndex) -> Option<Block> {
+        let center = self.positions3[node.index()];
+        let (_, depth, scale) = self.project(rect, center)?;
         // Distant nodes stay legible and close ones do not cover the view.
-        let scale = scale.clamp(0.65, 1.8);
-        Some((
-            Rect::from_center_size(center, NODE_SIZE * scale),
+        let shown = scale.clamp(0.65, 1.8);
+        let grow = shown / scale;
+        let half = half_size() * grow;
+        let eye = self.camera.eye();
+        let mut faces = Vec::with_capacity(3);
+        let mut bounds = Rect::NOTHING;
+        for face in box_faces(center, half) {
+            if !face.faces(eye) {
+                continue;
+            }
+            let mut quad = [Pos2::ZERO; 4];
+            for (screen, corner) in quad.iter_mut().zip(face.corners) {
+                *screen = self.project(rect, corner)?.0;
+                bounds.extend_with(*screen);
+            }
+            // A face seen edge-on is a sliver whose outline grows long spikes.
+            if !is_sliver(&quad) {
+                faces.push((face, quad));
+            }
+        }
+        Some(Block {
+            center,
+            grow,
+            faces,
+            bounds,
             depth,
-            scale,
-        ))
+            scale: shown,
+        })
     }
 
-    /// Whether a node stands out from the rest because of the selection.
-    fn highlighted(&self, related: &(Vec<bool>, Vec<bool>), node: NodeIndex) -> bool {
-        self.selected == Some(node) || related.0[node.index()] || related.1[node.index()]
+    /// Whether a node stands out from the rest around the focused one.
+    fn highlighted(
+        focus: Option<NodeIndex>,
+        related: &(Vec<bool>, Vec<bool>),
+        node: NodeIndex,
+    ) -> bool {
+        focus == Some(node) || related.0[node.index()] || related.1[node.index()]
     }
 
     /// The frontmost node under the pointer.
@@ -49,13 +141,15 @@ impl GraphView {
         graph
             .node_indices()
             .filter(|&n| self.visible(graph, n))
-            .filter_map(|n| self.node_rect(rect, n).map(|(r, depth, _)| (n, r, depth)))
-            .filter(|(_, r, _)| r.contains(pointer))
+            .filter_map(|n| self.node_block(rect, n).map(|b| (n, b)))
+            .filter(|(_, b)| b.contains(pointer))
             .min_by(|a, b| {
-                let above = |n| self.highlighted(&related, n);
-                above(b.0).cmp(&above(a.0)).then(a.2.total_cmp(&b.2))
+                let above = |n| Self::highlighted(self.selected, &related, n);
+                above(b.0)
+                    .cmp(&above(a.0))
+                    .then(a.1.depth.total_cmp(&b.1.depth))
             })
-            .map(|(n, ..)| n)
+            .map(|(n, _)| n)
     }
 
     pub(super) fn show_space(&mut self, ui: &mut egui::Ui, graph: &CodeGraph) -> GraphResponse {
@@ -64,19 +158,31 @@ impl GraphView {
             let points: Vec<Vec3> = graph
                 .node_indices()
                 .filter(|&n| self.visible(graph, n))
-                .map(|n| self.positions3[n.index()])
+                .flat_map(|n| box_faces(self.positions3[n.index()], half_size()))
+                .flat_map(|face| face.corners)
                 .collect();
-            let margin = (NODE_SIZE.x / 2.0 + 20.0, NODE_SIZE.y / 2.0 + 30.0);
+            let margin = (24.0, 36.0);
             self.camera
                 .fit(&points, margin, rect.width(), rect.height());
             self.fit3_requested = false;
         }
+        if let Some(nodes) = self.take_focus(graph) {
+            let points: Vec<Vec3> = nodes
+                .iter()
+                .flat_map(|n| box_faces(self.positions3[n.index()], half_size()))
+                .flat_map(|face| face.corners)
+                .collect();
+            self.camera
+                .fit(&points, (40.0, 40.0), rect.width(), rect.height());
+        }
         let result = self.interact_space(ui, graph, rect, &response);
-        self.paint_space(ui, graph, rect);
-        if let Some(node) = response
+        let hovered = response
             .hover_pos()
-            .and_then(|p| self.hit_space(graph, rect, p))
-        {
+            .filter(|_| !response.dragged())
+            .and_then(|p| self.hit_space(graph, rect, p));
+        // Pointing at a node previews its connections until one is selected.
+        self.paint_space(ui, graph, rect, self.selected.or(hovered));
+        if let Some(node) = hovered {
             response.on_hover_text_at_pointer(&graph[node].name);
         }
         result
@@ -103,7 +209,7 @@ impl GraphView {
             let delta = response.drag_delta();
             if let Some(node) = self.dragged {
                 // Moves the node in the plane facing the camera.
-                if let Some((_, _, scale)) = self.node_rect(rect, node) {
+                if let Some((_, _, scale)) = self.project(rect, self.positions3[node.index()]) {
                     let world = self.camera.unrotate(Vec3::new(delta.x, delta.y, 0.0));
                     let position = &mut self.positions3[node.index()];
                     *position = *position + world * (1.0 / scale.max(1e-3));
@@ -155,7 +261,7 @@ impl GraphView {
                     Vec3::new(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z)),
                 )
             });
-        let floor = high.y + 110.0;
+        let floor = self.positions3.iter().fold(f32::MIN, |low, p| low.max(p.y)) + 110.0;
         let (x0, x1) = (low.x - 200.0, high.x + 200.0);
         let (z0, z1) = (low.z - 250.0, high.z + 250.0);
         let line = |from: Vec3, to: Vec3| {
@@ -178,7 +284,8 @@ impl GraphView {
         }
     }
 
-    /// Screen points and mean depth of an edge bent to its own side.
+    /// Screen points and mean depth of an edge bent to its own side, or `None`
+    /// when no part of it can be seen.
     fn edge_path(&self, rect: Rect, link: &Link) -> Option<(Vec<Pos2>, f32)> {
         let from = self.positions3[link.from.index()];
         let to = self.positions3[link.to.index()];
@@ -203,10 +310,28 @@ impl GraphView {
             let middle = (from + to) * 0.5 + side * bend;
             (middle, middle)
         };
-        let mut points = Vec::with_capacity(SEGMENTS + 1);
+        // The curve stays inside the hull of these four, so they tell whether it
+        // can be seen and about how long it is, before sampling it.
+        let hull = [
+            self.project(rect, from)?.0,
+            self.project(rect, a)?.0,
+            self.project(rect, b)?.0,
+            self.project(rect, to)?.0,
+        ];
+        if !Rect::from_points(&hull).expand(8.0).intersects(rect) {
+            return None;
+        }
+        let length: f32 = hull.windows(2).map(|p| p[0].distance(p[1])).sum();
+        let most = if self.links.len() > CROWDED {
+            MIN_SEGMENTS + 2
+        } else {
+            MAX_SEGMENTS
+        };
+        let segments = ((length / 16.0) as usize).clamp(MIN_SEGMENTS, most);
+        let mut points = Vec::with_capacity(segments + 1);
         let mut depth = 0.0;
-        for i in 0..=SEGMENTS {
-            let t = i as f32 / SEGMENTS as f32;
+        for i in 0..=segments {
+            let t = i as f32 / segments as f32;
             let u = 1.0 - t;
             let p = from * (u * u * u)
                 + a * (3.0 * u * u * t)
@@ -216,15 +341,42 @@ impl GraphView {
             points.push(screen);
             depth += d;
         }
-        Some((points, depth / (SEGMENTS + 1) as f32))
+        Some((points, depth / (segments + 1) as f32))
     }
 
-    fn paint_space(&self, ui: &egui::Ui, graph: &CodeGraph, rect: Rect) {
+    fn paint_space(&self, ui: &egui::Ui, graph: &CodeGraph, rect: Rect, focus: Option<NodeIndex>) {
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
         self.paint_floor(&painter, rect, Color32::from_white_alpha(12));
 
-        let (incoming, outgoing) = self.related(graph);
+        let crowded = self.links.len() > CROWDED;
+        let related = self.related_to(graph, focus);
+        let touches_focus = |link: &Link| focus.is_some_and(|f| f == link.from || f == link.to);
+        let blocks: Vec<Option<Block>> = graph
+            .node_indices()
+            .map(|n| {
+                self.visible(graph, n)
+                    .then(|| self.node_block(rect, n))
+                    .flatten()
+            })
+            .collect();
+        // Every label is laid out before any is drawn: laying out can grow the
+        // font atlas, which changes the texture coordinates.
+        let labels: Vec<Option<Arc<Galley>>> = graph
+            .node_indices()
+            .map(|n| {
+                let block = blocks[n.index()].as_ref()?;
+                let size = (LABEL_SIZE * block.scale * OVERSAMPLE).round();
+                (size >= 10.0 && block.bounds.intersects(rect)).then(|| {
+                    painter.layout_no_wrap(
+                        label(&graph[n].name),
+                        FontId::monospace(size),
+                        Color32::WHITE,
+                    )
+                })
+            })
+            .collect();
+        let atlas = ui.ctx().fonts(|f| f.font_image_resolution());
         let mut items: Vec<(f32, Item<'_>)> = Vec::new();
         for link in &self.links {
             if self.filters.shows(link.kind)
@@ -234,27 +386,27 @@ impl GraphView {
             {
                 // Never painted over the nodes it joins.
                 let ends = [link.from, link.to]
-                    .map(|n| self.node_rect(rect, n).map_or(depth, |(_, d, _)| d));
+                    .map(|n| blocks[n.index()].as_ref().map_or(depth, |b| b.depth));
                 items.push((
                     depth.max(ends[0]).max(ends[1]) + 0.5,
                     Item::Edge(link, points),
                 ));
             }
         }
-        for node in graph.node_indices().filter(|&n| self.visible(graph, n)) {
-            if let Some((area, depth, scale)) = self.node_rect(rect, node) {
-                items.push((depth, Item::Node(node, area, scale)));
+        for node in graph.node_indices() {
+            if let Some(block) = &blocks[node.index()]
+                && block.bounds.intersects(rect)
+            {
+                items.push((block.depth, Item::Node(node, block)));
             }
         }
-        let related = (incoming, outgoing);
+        // What belongs to the focused node is drawn over everything else.
         let above = |item: &Item<'_>| match item {
-            Item::Edge(link, _) => self
-                .selected
-                .is_some_and(|s| s == link.from || s == link.to),
-            Item::Node(node, ..) => self.highlighted(&related, *node),
+            Item::Edge(link, _) => touches_focus(link),
+            Item::Node(node, _) => Self::highlighted(focus, &related, *node),
         };
         items.sort_by(|a, b| above(&a.1).cmp(&above(&b.1)).then(b.0.total_cmp(&a.0)));
-        let (incoming, outgoing) = related;
+        let (incoming, outgoing) = &related;
 
         let (near, far) = items.iter().fold((f32::MAX, f32::MIN), |(n, f), (d, _)| {
             (n.min(*d), f.max(*d))
@@ -265,25 +417,32 @@ impl GraphView {
         for (depth, item) in items {
             match item {
                 Item::Edge(link, points) => {
-                    let touches = self
-                        .selected
-                        .is_some_and(|s| s == link.from || s == link.to);
+                    let touches = touches_focus(link);
                     let mut strength = fade(depth);
-                    if self.selected.is_some() {
+                    if focus.is_some() {
                         strength = if touches { 1.0 } else { 0.1 };
                     }
                     let color = edge_color(link.kind).gamma_multiply(strength * 0.85);
                     let stroke = Stroke::new(if touches { 2.6 } else { 1.4 }, color);
                     // Arrowhead halfway, where no node can hide it.
-                    let tip = points[SEGMENTS * 11 / 20];
-                    let direction = (tip - points[SEGMENTS * 11 / 20 - 1]).normalized();
+                    let middle = (points.len() * 11 / 20).max(1);
+                    let tip = points[middle];
+                    let direction = (tip - points[middle - 1]).normalized();
+                    // On a very short edge the arrow would be all there is.
+                    let long = points[0].distance(points[points.len() - 1]) > 16.0;
                     if link.resolved {
                         painter.add(Shape::line(points, stroke));
                     } else {
-                        let dash = dash_length(&points, 7.0);
+                        // Background edges of a dense graph get fewer, longer dashes.
+                        let dash = if crowded && !touches {
+                            let ends = points[0].distance(points[points.len() - 1]);
+                            dash_length(&points, (ends / 12.0).max(7.0))
+                        } else {
+                            dash_length(&points, 7.0)
+                        };
                         painter.extend(Shape::dashed_line(&points, stroke, dash, dash * 0.7));
                     }
-                    if direction != Vec2::ZERO {
+                    if long && (touches || !crowded) && direction != Vec2::ZERO {
                         let size = 9.0;
                         let back = tip - direction * size;
                         let side = direction.rot90() * size * 0.5;
@@ -294,13 +453,10 @@ impl GraphView {
                         ));
                     }
                 }
-                Item::Node(node, area, scale) => {
-                    if !area.intersects(rect) {
-                        continue;
-                    }
+                Item::Node(node, block) => {
                     let info = &graph[node];
                     let index = node.index();
-                    let selected = self.selected == Some(node);
+                    let selected = focus == Some(node);
                     let related = incoming[index] || outgoing[index];
                     let (fill, border) = category_colors(info.category);
                     let (width, border) = if selected {
@@ -312,37 +468,33 @@ impl GraphView {
                     } else {
                         (1.0, border)
                     };
-                    let strength = if self.selected.is_none() {
+                    let strength = if focus.is_none() {
                         fade(depth)
                     } else if selected || related {
                         1.0
                     } else {
                         0.25
                     };
-                    let corner = CornerRadius::same((9.0 * scale).min(20.0) as u8);
-                    // A soft shadow separates the node from what is behind it.
-                    painter.rect_filled(
-                        area.translate(egui::vec2(0.0, 5.0 * scale)),
-                        corner,
-                        Color32::from_black_alpha(70),
-                    );
-                    painter.rect_filled(area, corner, visuals.panel_fill);
-                    painter.rect_filled(area, corner, fill.gamma_multiply(strength));
-                    painter.rect_stroke(
-                        area,
-                        corner,
-                        Stroke::new(width, border.gamma_multiply(strength)),
-                        StrokeKind::Inside,
-                    );
-                    let font_size = (13.0 * scale).round();
-                    if font_size >= 5.0 {
-                        painter.text(
-                            area.center(),
-                            Align2::CENTER_CENTER,
-                            label(&info.name),
-                            FontId::monospace(font_size),
-                            visuals.strong_text_color().gamma_multiply(strength),
-                        );
+                    // Blocks stay opaque; fading blends them into the background.
+                    let tone = |color| mix(visuals.panel_fill, color, strength);
+                    let base = mix(fill, border, 0.15);
+                    for (face, quad) in &block.faces {
+                        // Light from above makes each side read differently.
+                        let lit = match face.side {
+                            Side::Top => mix(base, Color32::WHITE, 0.16),
+                            Side::Front | Side::Back => base,
+                            Side::Left | Side::Right => mix(base, Color32::BLACK, 0.4),
+                            Side::Bottom => mix(base, Color32::BLACK, 0.55),
+                        };
+                        painter.add(Shape::convex_polygon(
+                            quad.to_vec(),
+                            tone(lit),
+                            Stroke::new(width, tone(border)),
+                        ));
+                    }
+                    if let Some(galley) = &labels[index] {
+                        let color = tone(visuals.strong_text_color());
+                        self.paint_label(&painter, rect, block, galley, color, atlas);
                     }
                 }
             }
@@ -354,5 +506,63 @@ impl GraphView {
             FontId::proportional(12.0),
             visuals.weak_text_color(),
         );
+    }
+
+    /// Writes the name on the front or back face, in perspective. Seen almost
+    /// edge-on it would be unreadable, so then it faces the viewer instead.
+    fn paint_label(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        block: &Block,
+        galley: &Galley,
+        color: Color32,
+        atlas: [usize; 2],
+    ) {
+        let readable = block.faces.iter().find(|(face, quad)| {
+            matches!(face.side, Side::Front | Side::Back)
+                && quad[0].distance(quad[1]) > galley.size().x / OVERSAMPLE * 0.55
+        });
+        let Some((face, _)) = readable else {
+            let size = (LABEL_SIZE * block.scale).round();
+            painter.text(
+                block.bounds.center(),
+                Align2::CENTER_CENTER,
+                &galley.job.text,
+                FontId::monospace(size),
+                color,
+            );
+            return;
+        };
+        // World units per point of the laid out text.
+        let unit = (LABEL_SIZE / galley.job.sections[0].format.font_id.size)
+            .min((NODE_SIZE.x - 14.0) / galley.size().x)
+            * block.grow;
+        let (right, z) = if face.side == Side::Front {
+            (1.0, -NODE_DEPTH / 2.0)
+        } else {
+            (-1.0, NODE_DEPTH / 2.0)
+        };
+        let origin = block.center + Vec3::new(0.0, 0.0, z * block.grow);
+        let middle = galley.rect.center();
+        let mut mesh = Mesh::default();
+        for row in &galley.rows {
+            let first = mesh.vertices.len() as u32;
+            for vertex in &row.visuals.mesh.vertices {
+                let offset = (row.pos + vertex.pos.to_vec2()) - middle;
+                let at = origin + Vec3::new(offset.x * unit * right, offset.y * unit, 0.0);
+                let Some((pos, ..)) = self.project(rect, at) else {
+                    return;
+                };
+                mesh.vertices.push(Vertex {
+                    pos,
+                    uv: egui::pos2(vertex.uv.x / atlas[0] as f32, vertex.uv.y / atlas[1] as f32),
+                    color,
+                });
+            }
+            mesh.indices
+                .extend(row.visuals.mesh.indices.iter().map(|i| first + i));
+        }
+        painter.add(Shape::mesh(mesh));
     }
 }

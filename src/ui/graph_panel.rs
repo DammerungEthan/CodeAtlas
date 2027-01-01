@@ -1,19 +1,24 @@
 //! Central panel: the interactive graph and analysis warnings.
 
+use codeatlas::graph::GraphView;
 use eframe::egui;
 
 use crate::app::{Action, Document};
 
 pub fn show(ui: &mut egui::Ui, document: Option<&mut Document>) -> Option<Action> {
     let Some(document) = document else {
-        ui.centered_and_justified(|ui| ui.weak("Open a JavaScript or Python file to analyze it."));
+        ui.centered_and_justified(|ui| {
+            ui.weak("Open or drop a JavaScript or Python file to analyze it.")
+        });
         return None;
     };
     let mut action = syntax_warnings(ui, document);
     if document.graph.node_count() == 0 {
         ui.centered_and_justified(|ui| ui.weak("No functions or calls found."));
     } else {
+        let area = ui.available_rect_before_wrap();
         let response = document.view.show(ui, &document.graph);
+        zoom_buttons(ui, area, &mut document.view);
         if let Some(node) = response.open {
             action = Some(Action::Open(node));
         } else if response.selection_changed {
@@ -21,6 +26,26 @@ pub fn show(ui: &mut egui::Ui, document: Option<&mut Document>) -> Option<Action
         }
     }
     action
+}
+
+/// - and + over the top right corner of the graph.
+fn zoom_buttons(ui: &mut egui::Ui, area: egui::Rect, view: &mut GraphView) {
+    let size = egui::vec2(28.0, 24.0);
+    let plus = egui::Rect::from_min_size(area.right_top() + egui::vec2(-36.0, 8.0), size);
+    let minus = plus.translate(egui::vec2(-34.0, 0.0));
+    for (rect, text, hint, factor) in [
+        (minus, "-", "Zoom out the graph", 1.0 / 1.2),
+        (plus, "+", "Zoom in the graph", 1.2),
+    ] {
+        if ui
+            .put(rect, egui::Button::new(text))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            view.zoom_by(factor);
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 /// Lists syntax errors, each one leading to its line.

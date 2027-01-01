@@ -1,4 +1,4 @@
-# Visualización: análisis y diseño (0.2.0)
+# Visualización: análisis y diseño (0.2.x)
 
 [English version](VISUALIZATION.md)
 
@@ -20,10 +20,11 @@ Se eligió la tercera: el grafo solo necesita rectángulos, líneas y texto.
 
 ### Cómo funciona
 
-- **Disposición** (`graph/space.rs`): el eje x es la profundidad de llamada, como en 2D. Los nodos de cada profundidad se reparten en un disco (espiral del ángulo áureo) en el plano y–z. Es determinista.
-- **Cámara**: orbita alrededor de un punto (giro, inclinación, distancia). La perspectiva es una división por la profundidad; lo que queda detrás de la cámara se descarta. "Fit graph" calcula la distancia exacta para que todo entre.
-- **Dibujo** (`graph/renderer/space.rs`): de atrás hacia delante (algoritmo del pintor). Los nodos miran siempre al espectador, lo lejano se atenúa y un suelo cuadriculado da referencia de profundidad. Con un nodo seleccionado, él y sus vecinos se dibujan encima de todo.
-- **Controles**: arrastrar gira; botón derecho o Shift desplaza; la rueda acerca; arrastrar un nodo lo mueve; doble clic abre su página. Sin animaciones automáticas.
+- **Disposición** (`graph/space.rs`): el eje x es la profundidad de llamada, como en 2D. Los nodos de cada profundidad forman una pared de filas y columnas en el plano y–z, en el orden de la vista 2D. Es determinista. (La 0.2.0 usaba un disco en espiral que tapaba muchos más nodos: en `examples/library.js`, 22 pares solapados en la vista inicial frente a 2 ahora.)
+- **Cámara**: orbita alrededor de un punto (giro, inclinación, distancia). La perspectiva es una división por la profundidad; lo que queda detrás de la cámara se descarta. "Fit graph" calcula la distancia para que todo entre y centra la imagen.
+- **Dibujo** (`graph/renderer/space.rs`): de atrás hacia delante (algoritmo del pintor). Los nodos son bloques sólidos: solo se dibujan las caras vueltas hacia el espectador, iluminadas desde arriba, y el nombre se proyecta glifo a glifo sobre la cara delantera o trasera (casi de canto, se gira hacia quien mira). Lo lejano se atenúa y un suelo cuadriculado da referencia de profundidad. Con un nodo seleccionado o apuntado, él y sus vecinos se dibujan encima de todo.
+- **Coste**: cada nodo se proyecta una vez por fotograma, las aristas fuera de la ventana se omiten y las curvas cortas usan menos segmentos. Con más de 1500 aristas se quitan las flechas de fondo y los guiones se alargan.
+- **Controles**: arrastrar gira; botón derecho o Shift desplaza; la rueda acerca; arrastrar un nodo lo mueve; doble clic abre su página. Sin animaciones automáticas. **Angle**, **Front** y **Above** colocan la cámara; no hay vista cenital porque las filas de un mismo nivel se taparían. **Focus selection** (F) encuadra el nodo seleccionado y sus vecinos, también en 2D.
 
 ## Vista por función
 
@@ -44,8 +45,8 @@ Tiempo por fotograma en release (un equipo de desarrollo, sin contar la GPU) con
 
 | Vista | 200 funciones | 2000 funciones |
 | --- | --- | --- |
-| 2D | 3 ms | 11 ms |
-| 3D | 12 ms | 75 ms |
+| 2D | 2 ms | 7 ms |
+| 3D | 7 ms | 23 ms |
 | Galería | < 1 ms | 1 ms |
 | Función con más conexiones | 5 ms | 48 ms |
 
@@ -56,6 +57,7 @@ La medición destapó un fallo anterior: la vista 2D tardaba 1,5 s con 2000 func
 ## Límites y mejoras posibles
 
 - En 3D los nodos se tapan según el ángulo; se resuelve girando o seleccionando.
-- La 3D va poco fluida con miles de funciones.
+- La 3D baja a unos 40 fotogramas por segundo con 2000 funciones.
+- Mirando a lo largo del eje de profundidad, las paredes se alinean y se tapan.
 - Sin minimizar cruces de aristas en ninguna vista.
 - Ideas para más adelante: agrupar por clase u objeto, ocultar lo que esté a más de N saltos de la selección y exportar el grafo como imagen.

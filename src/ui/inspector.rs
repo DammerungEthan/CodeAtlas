@@ -6,18 +6,32 @@ use codeatlas::graph::{
 };
 use eframe::egui;
 
+use super::zoom;
 use crate::app::{Action, Document};
 
-pub fn show(ui: &mut egui::Ui, document: Option<&Document>) -> Option<Action> {
-    let selected = document.and_then(|d| d.view.selected.map(|node| (d, node)));
-    let Some((document, node)) = selected else {
+pub fn show(ui: &mut egui::Ui, mut document: Option<&mut Document>) -> Option<Action> {
+    if let Some(document) = document.as_deref_mut()
+        && document.view.selected.is_none()
+    {
+        ui.horizontal(|ui| {
+            ui.heading("Inspector");
+            zoom::buttons(ui, &mut document.zoom.inspector);
+        });
+        zoom::apply(ui, document.zoom.inspector);
+        ui.weak("Select a node to see its details. Double click it to open its page.");
+        ui.take_available_space();
+        return None;
+    }
+    let Some((document, node)) = document.and_then(|d| d.view.selected.map(|node| (d, node)))
+    else {
         ui.heading("Inspector");
         ui.weak("Select a node to see its details. Double click it to open its page.");
         ui.take_available_space();
         return None;
     };
-    let info = &document.graph[node];
     let mut action = None;
+    let mut factor = document.zoom.inspector;
+    let info = &document.graph[node];
 
     ui.horizontal(|ui| {
         ui.heading(&info.name);
@@ -31,7 +45,9 @@ pub fn show(ui: &mut egui::Ui, document: Option<&Document>) -> Option<Action> {
                 action = Some(Action::Reveal(location));
             }
         }
+        zoom::buttons(ui, &mut factor);
     });
+    zoom::apply(ui, factor);
 
     egui::ScrollArea::vertical()
         .auto_shrink(false)
@@ -59,6 +75,7 @@ pub fn show(ui: &mut egui::Ui, document: Option<&Document>) -> Option<Action> {
                 );
             });
         });
+    document.zoom.inspector = factor;
     action
 }
 

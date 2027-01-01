@@ -1,18 +1,31 @@
 //! Top-level application state and window layout.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use codeatlas::{
     analyzer::{self, Analysis, Language, SourceLocation},
-    graph::{self, CodeGraph, GraphView, petgraph::graph::NodeIndex},
-    services::file_loader,
+    graph::{self, CodeGraph, GraphView, NodeCategory, ViewPreset, petgraph::graph::NodeIndex},
+    services::file_loader::{self, Stamp},
 };
 use eframe::egui;
 
 use crate::{
     editor::source_view::SourceView,
-    ui::{function_view, graph_panel, inspector, sidebar, theme, toolbar},
+    ui::{function_view, graph_panel, inspector, sidebar, theme, toolbar, zoom::Zoom},
 };
+
+/// How often the open file is checked for changes.
+const WATCH_INTERVAL: Duration = Duration::from_secs(1);
+/// Matches offered by the graph search.
+const MAX_MATCHES: usize = 8;
+
+/// The search field of the graph views.
+pub fn find_id() -> egui::Id {
+    egui::Id::unique("find_node")
+}
 
 /// How the analysis is presented.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,6 +53,10 @@ pub enum Action {
     /// Show the gallery of all functions.
     Overview,
     SetMode(ViewMode),
+    /// Select a node and move the graph view to it.
+    Focus(NodeIndex),
+    FocusSelection,
+    Look(ViewPreset),
 }
 
 /// A loaded file with its analysis, computed once when the file is opened.
@@ -52,12 +69,22 @@ pub struct Document {
     pub mode: ViewMode,
     /// Filter of the function list.
     pub search: String,
+    /// Text of the graph search.
+    pub find: String,
+    /// The version of the file that is loaded or was last dismissed.
+    stamp: Option<Stamp>,
+    checked: Instant,
+    /// The file on disk is newer than what is shown.
+    pub changed: bool,
+    pub zoom: Zoom,
 }
 
 impl Document {
     pub(crate) fn open(path: PathBuf) -> Result<Self, String> {
         let fail = |error: &dyn std::error::Error| format!("{}: {error}", path.display());
         let language = Language::from_path(&path);
+        // Taken before reading, so a change made meanwhile is noticed.
+        let stamp = file_loader::stamp(&path);
         let text = file_loader::load(&path).map_err(|e| fail(&e))?;
         let analysis = analyzer::analyze_with_language(&text, language).map_err(|e| fail(&e))?;
         let graph = graph::build(&analysis);
@@ -71,6 +98,11 @@ impl Document {
             view,
             mode: ViewMode::default(),
             search: String::new(),
+            find: String::new(),
+            stamp,
+            checked: Instant::now(),
+            changed: false,
+            zoom: Zoom::default(),
         })
     }
 
@@ -108,12 +140,83 @@ impl Document {
                 self.view.selected = None;
                 self.source.clear_highlight();
             }
+            Action::Focus(node) => {
+                self.view.selected = Some(node);
+                self.view.focus();
+                self.follow_selection();
+            }
+            Action::FocusSelection => self.view.focus(),
+            Action::Look(preset) => self.view.look(preset),
             Action::SetMode(mode) => {
                 self.set_mode(mode);
                 if mode != ViewMode::Functions {
                     self.follow_selection();
                 }
             }
+        }
+    }
+
+    /// Nodes of the graph whose name contains the search text, those that start
+    /// with it first.
+    pub fn matches(&self) -> Vec<NodeIndex> {
+        let needle = self.find.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut found: Vec<(bool, NodeIndex)> = self
+            .graph
+            .node_indices()
+            .filter(|&n| {
+                self.view.filters.external || self.graph[n].category != NodeCategory::External
+            })
+            .filter_map(|n| {
+                let name = self.graph[n].name.to_lowercase();
+                name.contains(&needle)
+                    .then(|| (!name.starts_with(&needle), n))
+            })
+            .collect();
+        found.sort();
+        found
+            .into_iter()
+            .take(MAX_MATCHES)
+            .map(|(_, n)| n)
+            .collect()
+    }
+
+    /// Notices that the file was saved since it was loaded.
+    fn check_file(&mut self) {
+        let current = file_loader::stamp(&self.path);
+        if current.is_some() && current != self.stamp {
+            self.changed = true;
+        }
+    }
+
+    /// Keeps showing the loaded version until the file changes again.
+    fn dismiss_change(&mut self) {
+        self.stamp = file_loader::stamp(&self.path);
+        self.changed = false;
+    }
+
+    /// Carries the way of looking at the previous version over to this one.
+    fn continue_from(&mut self, old: &Document) {
+        self.view.adopt(&old.view);
+        self.mode = old.mode;
+        self.search = old.search.clone();
+        self.find = old.find.clone();
+        self.zoom = old.zoom;
+        // The same function is the one with its name, closest to where it was.
+        self.view.selected = old.view.selected.and_then(|previous| {
+            let before = &old.graph[previous];
+            let line = |n: &graph::Node| n.location.map_or(0, |l| l.start_line);
+            self.graph
+                .node_indices()
+                .filter(|&n| {
+                    self.graph[n].name == before.name && self.graph[n].category == before.category
+                })
+                .min_by_key(|&n| line(&self.graph[n]).abs_diff(line(before)))
+        });
+        if self.mode != ViewMode::Functions {
+            self.follow_selection();
         }
     }
 
@@ -153,14 +256,87 @@ impl CodeAtlasApp {
         else {
             return;
         };
+        self.open(path);
+    }
+
+    fn open(&mut self, path: PathBuf) {
         match Document::open(path) {
-            Ok(document) => {
+            Ok(mut document) => {
+                // Panel sizes are the reader's choice, whatever the file.
+                if let Some(old) = &self.document {
+                    document.zoom = old.zoom;
+                }
                 self.document = Some(document);
                 self.error = None;
             }
             // The previously loaded file stays on screen.
             Err(message) => self.error = Some(message),
         }
+    }
+
+    fn reload(&mut self) {
+        let Some(old) = &mut self.document else {
+            return;
+        };
+        match Document::open(old.path.clone()) {
+            Ok(mut document) => {
+                document.continue_from(old);
+                self.document = Some(document);
+                self.error = None;
+            }
+            Err(message) => {
+                old.dismiss_change();
+                self.error = Some(message);
+            }
+        }
+    }
+
+    /// Offers to reload when the file was saved by another program.
+    fn watch_file(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(document) = &mut self.document else {
+            return false;
+        };
+        if document.checked.elapsed() >= WATCH_INTERVAL {
+            document.checked = Instant::now();
+            document.check_file();
+        }
+        // Without input nothing would be redrawn, nor the file checked.
+        ui.ctx().request_repaint_after(WATCH_INTERVAL);
+        if !document.changed {
+            return false;
+        }
+        egui::Panel::top("file_changed")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        "The file was updated on disk. Reload to see the new version?",
+                    );
+                    let reload = ui.button("Reload (F5)").clicked();
+                    if ui.button("Keep this one").clicked() {
+                        document.dismiss_change();
+                    }
+                    reload
+                })
+                .inner
+            })
+            .inner
+    }
+
+    /// F5 reloads, Ctrl+F searches and F focuses the selection.
+    fn shortcuts(&mut self, ctx: &egui::Context) -> (bool, Option<Action>) {
+        let typing = ctx.egui_wants_keyboard_input();
+        let (reload, find, focus) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::F5),
+                i.modifiers.command && i.key_pressed(egui::Key::F),
+                i.modifiers.is_none() && i.key_pressed(egui::Key::F),
+            )
+        });
+        if find {
+            ctx.memory_mut(|m| m.request_focus(find_id()));
+        }
+        (reload, (focus && !typing).then_some(Action::FocusSelection))
     }
 }
 
@@ -173,6 +349,9 @@ impl eframe::App for CodeAtlasApp {
             })
             .inner;
 
+        let reload_offered = self.watch_file(ui);
+        let (reload_key, key_action) = self.shortcuts(ui.ctx());
+
         let action = match &mut self.document {
             Some(document) if document.mode == ViewMode::Functions => {
                 functions_layout(ui, document)
@@ -181,7 +360,7 @@ impl eframe::App for CodeAtlasApp {
         };
 
         if let Some(document) = &mut self.document
-            && let Some(action) = toolbar.action.or(action)
+            && let Some(action) = toolbar.action.or(action).or(key_action)
         {
             document.perform(action);
             // Panels drawn earlier in this frame are now out of date.
@@ -190,6 +369,41 @@ impl eframe::App for CodeAtlasApp {
 
         if toolbar.open_requested {
             self.pick_file();
+        }
+        if toolbar.reload_requested || reload_offered || reload_key {
+            self.reload();
+            ui.ctx().request_repaint();
+        }
+        self.accept_drop(ui);
+    }
+}
+
+impl CodeAtlasApp {
+    /// Opens a file dragged onto the window.
+    fn accept_drop(&mut self, ui: &egui::Ui) {
+        let (hovering, dropped) = ui.ctx().input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw.dropped_files.first().map(|f| f.path().to_path_buf()),
+            )
+        });
+        if let Some(path) = dropped {
+            self.open(path);
+            ui.ctx().request_repaint();
+        } else if hovering {
+            let screen = ui.ctx().content_rect();
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("drop_hint"),
+            ));
+            painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(190));
+            painter.text(
+                screen.center(),
+                egui::Align2::CENTER_CENTER,
+                "Drop the file to open it",
+                egui::FontId::proportional(26.0),
+                egui::Color32::WHITE,
+            );
         }
     }
 }
@@ -212,7 +426,7 @@ fn graph_layout(ui: &mut egui::Ui, mut document: Option<&mut Document>) -> Optio
         .resizable(true)
         .default_size(220.0)
         .size_range(80.0..=500.0)
-        .show(ui, |ui| inspector::show(ui, document.as_deref()))
+        .show(ui, |ui| inspector::show(ui, document.as_deref_mut()))
         .inner;
 
     egui::Panel::left("source")
@@ -225,4 +439,90 @@ fn graph_layout(ui: &mut egui::Ui, mut document: Option<&mut Document>) -> Optio
         .show(ui, |ui| graph_panel::show(ui, document))
         .inner;
     from_graph.or(from_inspector)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn node(document: &Document, name: &str) -> NodeIndex {
+        document
+            .graph
+            .node_indices()
+            .find(|&n| document.graph[n].name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    }
+
+    #[test]
+    fn a_saved_file_is_noticed_and_reloading_keeps_the_place() {
+        let path = std::env::temp_dir().join(format!("codeatlas-{}.js", std::process::id()));
+        fs::write(&path, "function a() { b(); }\nfunction b() {}\n").unwrap();
+        let mut app = CodeAtlasApp::default();
+        app.open(path.clone());
+        let document = app.document.as_mut().unwrap();
+        document.perform(Action::SetMode(ViewMode::Space));
+        document.view.filters.external = false;
+        document.perform(Action::Select(node(document, "b")));
+        document.check_file();
+        assert!(!document.changed);
+
+        fs::write(
+            &path,
+            "function c() {}\nfunction a() { b(); c(); }\nfunction b() {}\n",
+        )
+        .unwrap();
+        document.check_file();
+        assert!(document.changed);
+        app.reload();
+
+        let document = app.document.as_ref().unwrap();
+        assert!(!document.changed);
+        assert_eq!(document.mode, ViewMode::Space);
+        assert!(document.view.three_d && !document.view.filters.external);
+        assert_eq!(document.view.selected, Some(node(document, "b")));
+
+        // A failed reload keeps what was on screen.
+        fs::remove_file(&path).unwrap();
+        app.reload();
+        assert!(app.error.is_some());
+        assert_eq!(app.document.unwrap().graph.node_count(), 3);
+    }
+
+    #[test]
+    fn dismissing_a_change_waits_for_the_next_one() {
+        let path = std::env::temp_dir().join(format!("codeatlas-d{}.js", std::process::id()));
+        fs::write(&path, "function a() {}\n").unwrap();
+        let mut document = Document::open(path.clone()).unwrap();
+        fs::write(&path, "function a() { a(); }\n").unwrap();
+        document.check_file();
+        document.dismiss_change();
+        document.check_file();
+        assert!(!document.changed);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn search_puts_prefixes_first_and_follows_the_external_filter() {
+        let path = std::env::temp_dir().join(format!("codeatlas-s{}.js", std::process::id()));
+        fs::write(
+            &path,
+            "function reload() {}\nfunction load() { console.load(); }\n",
+        )
+        .unwrap();
+        let mut document = Document::open(path.clone()).unwrap();
+        fs::remove_file(path).unwrap();
+        let names = |document: &Document| -> Vec<String> {
+            document
+                .matches()
+                .iter()
+                .map(|&n| document.graph[n].name.clone())
+                .collect()
+        };
+        assert!(names(&document).is_empty());
+        document.find = " LOA".into();
+        assert_eq!(names(&document), ["load", "reload", "console.load"]);
+        document.view.filters.external = false;
+        assert_eq!(names(&document), ["load", "reload"]);
+    }
 }

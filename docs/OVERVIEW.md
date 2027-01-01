@@ -133,7 +133,8 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | File | Purpose |
 | --- | --- |
 | `mod.rs` | Declares the panels |
-| `toolbar.rs` | Top bar: open, fit, reset and filters |
+| `toolbar.rs` | Top bar: open, reload, view mode, graph controls, node search and filters |
+| `zoom.rs` | Per-panel - and + buttons |
 | `sidebar.rs` | Left panel with the source |
 | `graph_panel.rs` | Central panel: graph and syntax warnings |
 | `inspector.rs` | Bottom panel with details of the selected node |
@@ -174,6 +175,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `releases/v0.1.0.md` | Release notes for 0.1.0 |
 | `releases/v0.1.1.md` | Release notes for 0.1.1 |
 | `releases/v0.2.0.md` | Release notes for 0.2.0 |
+| `releases/v0.2.1.md` | Release notes for 0.2.1 |
 
 ## Technologies
 

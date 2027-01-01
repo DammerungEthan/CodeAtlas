@@ -8,6 +8,15 @@ use super::syntax;
 /// Lines kept visible above a jump target.
 const CONTEXT_LINES: usize = 3;
 
+/// A copy of a highlighted line with its fonts scaled.
+pub fn scaled(job: &LayoutJob, zoom: f32) -> LayoutJob {
+    let mut job = job.clone();
+    for section in &mut job.sections {
+        section.format.font_id.size *= zoom;
+    }
+    job
+}
+
 pub struct SourceView {
     lines: Vec<LayoutJob>,
     /// Inclusive, 1-based range drawn highlighted.
@@ -50,13 +59,13 @@ impl SourceView {
         self.jump_to.take()
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui) {
+    pub fn show(&mut self, ui: &mut egui::Ui, zoom: f32) {
         if self.lines.is_empty() {
             ui.weak("The file is empty.");
             ui.take_available_space();
             return;
         }
-        let row_height = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(13.0)));
+        let row_height = ui.fonts_mut(|f| f.row_height(&egui::FontId::monospace(13.0 * zoom)));
         let stride = row_height + ui.spacing().item_spacing.y;
         let mut area = egui::ScrollArea::both().auto_shrink(false);
         if let Some(line) = self.jump_to.take() {
@@ -74,7 +83,7 @@ impl SourceView {
                 // Reserve the background so that it is painted under the text.
                 let background = ui.painter().add(egui::Shape::Noop);
                 let response = ui.add(
-                    egui::Label::new(self.lines[index].clone())
+                    egui::Label::new(scaled(&self.lines[index], zoom))
                         .wrap_mode(egui::TextWrapMode::Extend),
                 );
                 if marked {

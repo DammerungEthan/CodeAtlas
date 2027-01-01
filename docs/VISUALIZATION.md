@@ -1,4 +1,4 @@
-# Visualization: analysis and design (0.2.0)
+# Visualization: analysis and design (0.2.x)
 
 [Versión en español](VISUALIZATION.es.md)
 
@@ -20,10 +20,11 @@ The third was chosen: the graph only needs rectangles, lines and text.
 
 ### How it works
 
-- **Layout** (`graph/space.rs`): the x axis is call depth, as in 2D. The nodes of each depth are spread over a disc (golden angle spiral) in the y–z plane. It is deterministic.
-- **Camera**: orbits a point (yaw, pitch, distance). Perspective is a division by depth; whatever is behind the camera is dropped. "Fit graph" computes the exact distance that keeps everything in view.
-- **Drawing** (`graph/renderer/space.rs`): back to front (painter's algorithm). Nodes always face the viewer, distant things fade and a grid floor gives a depth cue. With a node selected, it and its neighbors are drawn on top.
-- **Controls**: drag to rotate; right button or Shift drag to move; scroll to zoom; drag a node to move it; double click to open its page. No automatic animation.
+- **Layout** (`graph/space.rs`): the x axis is call depth, as in 2D. The nodes of each depth form a wall of rows and columns in the y–z plane, in the order of the 2D layout. It is deterministic. (0.2.0 used a spiral disc, which covered many more nodes: in `examples/library.js`, 22 overlapping pairs in the default view against 2 now.)
+- **Camera**: orbits a point (yaw, pitch, distance). Perspective is a division by depth; whatever is behind the camera is dropped. "Fit graph" computes the distance that keeps everything in view and centers the picture.
+- **Drawing** (`graph/renderer/space.rs`): back to front (painter's algorithm). Nodes are solid blocks: only the faces turned to the viewer are drawn, lit from above, and the name is projected onto the front or back face glyph by glyph (seen almost edge-on, it turns to face the viewer). Distant things fade and a grid floor gives a depth cue. With a node selected or pointed at, it and its neighbors are drawn on top.
+- **Cost**: each node is projected once per frame, edges outside the window are skipped and short curves get fewer segments. Above 1500 edges, background arrowheads are left out and dashes get longer.
+- **Controls**: drag to rotate; right button or Shift drag to move; scroll to zoom; drag a node to move it; double click to open its page. No automatic animation. **Angle**, **Front** and **Above** set the camera; there is no straight-down view because the rows of a depth would hide each other. **Focus selection** (F) fits the selected node and its neighbors, in 2D too.
 
 ## Function view
 
@@ -44,8 +45,8 @@ Frame time in release builds (one development machine, GPU not included) for a s
 
 | View | 200 functions | 2000 functions |
 | --- | --- | --- |
-| 2D | 3 ms | 11 ms |
-| 3D | 12 ms | 75 ms |
+| 2D | 2 ms | 7 ms |
+| 3D | 7 ms | 23 ms |
 | Gallery | < 1 ms | 1 ms |
 | Most connected function | 5 ms | 48 ms |
 
@@ -56,6 +57,7 @@ Measuring exposed an older problem: the 2D view took 1.5 s per frame with 2000 f
 ## Limits and possible improvements
 
 - In 3D, nodes cover each other at some angles; rotate or select to see them.
-- 3D is not fluid with thousands of functions.
+- 3D drops to about 40 frames per second with 2000 functions.
+- Looking along the call depth axis, the walls line up and hide each other.
 - Neither view minimizes edge crossings.
 - Later ideas: group by class or object, hide what is more than N steps from the selection, export the graph as an image.

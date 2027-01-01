@@ -133,7 +133,8 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | Archivo | Función |
 | --- | --- |
 | `mod.rs` | Declara los paneles |
-| `toolbar.rs` | Barra superior: abrir, ajustar, reiniciar y filtros |
+| `toolbar.rs` | Barra superior: abrir, recargar, modo de vista, controles del grafo, búsqueda y filtros |
+| `zoom.rs` | Botones - y + de cada panel |
 | `sidebar.rs` | Panel izquierdo con el código |
 | `graph_panel.rs` | Panel central: grafo y avisos de sintaxis |
 | `inspector.rs` | Panel inferior con los detalles del nodo seleccionado |
@@ -174,6 +175,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `releases/v0.1.0.md` | Notas de la versión 0.1.0 |
 | `releases/v0.1.1.md` | Notas de la versión 0.1.1 |
 | `releases/v0.2.0.md` | Notas de la versión 0.2.0 |
+| `releases/v0.2.1.md` | Notas de la versión 0.2.1 |
 
 ## Tecnologías
 

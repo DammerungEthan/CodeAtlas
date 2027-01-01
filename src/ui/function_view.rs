@@ -10,8 +10,9 @@ use eframe::egui::{
     StrokeKind, pos2, vec2,
 };
 
-use super::inspector;
+use super::{inspector, zoom};
 use crate::app::{Action, Document, ViewMode};
+use crate::editor::source_view::scaled;
 
 const CARD: egui::Vec2 = vec2(270.0, 92.0);
 /// Neighbors drawn per side; the tables below list all of them.
@@ -60,6 +61,11 @@ fn shorten(text: &str, max: usize) -> String {
 pub fn list(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
     let mut action = None;
     ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.strong("List");
+        zoom::buttons(ui, &mut document.zoom.list);
+    });
+    zoom::apply(ui, document.zoom.list);
     ui.add(
         egui::TextEdit::singleline(&mut document.search)
             .hint_text("Search functions…")
@@ -107,9 +113,14 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
     }
 }
 
-fn gallery(ui: &mut egui::Ui, document: &Document) -> Option<Action> {
+fn gallery(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
     let nodes = listed(&document.graph, &document.search);
-    ui.heading(format!("Functions ({})", nodes.len()));
+    ui.horizontal(|ui| {
+        ui.heading(format!("Functions ({})", nodes.len()));
+        zoom::buttons(ui, &mut document.zoom.page);
+    });
+    let factor = document.zoom.page;
+    zoom::apply(ui, factor);
     ui.weak("Click a card to open it.");
     ui.add_space(8.0);
     let mut action = None;
@@ -117,7 +128,7 @@ fn gallery(ui: &mut egui::Ui, document: &Document) -> Option<Action> {
         .auto_shrink(false)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+                ui.spacing_mut().item_spacing = vec2(12.0, 12.0) * factor;
                 for node in nodes {
                     if card(ui, document, node).clicked() {
                         action = Some(Action::Open(node));
@@ -129,7 +140,8 @@ fn gallery(ui: &mut egui::Ui, document: &Document) -> Option<Action> {
 }
 
 fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(CARD, Sense::click());
+    let z = document.zoom.page;
+    let (rect, response) = ui.allocate_exact_size(CARD * z, Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -144,7 +156,7 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
     };
     painter.rect_filled(rect, corner, background);
     painter.rect_filled(
-        Rect::from_min_size(rect.min, vec2(5.0, rect.height())),
+        Rect::from_min_size(rect.min, vec2(5.0 * z, rect.height())),
         corner,
         accent,
     );
@@ -154,10 +166,10 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
         Stroke::new(1.0, accent.gamma_multiply(0.6)),
         StrokeKind::Inside,
     );
-    let left = rect.left() + 16.0;
+    let left = rect.left() + 16.0 * z;
     let line = |y: f32, text: String, font: FontId, color: Color32| {
         painter.text(
-            pos2(left, rect.top() + y),
+            pos2(left, rect.top() + y * z),
             Align2::LEFT_TOP,
             text,
             font,
@@ -169,13 +181,13 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
     line(
         10.0,
         shorten(&info.name, 28),
-        FontId::monospace(15.0),
+        FontId::monospace(15.0 * z),
         strong,
     );
     line(
         33.0,
         shorten(&format!("({})", info.parameters.join(", ")), 36),
-        FontId::monospace(11.0),
+        FontId::monospace(11.0 * z),
         weak,
     );
     let place = info.location.map_or_else(String::new, |at| {
@@ -184,14 +196,14 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
     line(
         50.0,
         format!("{}{place}", info.category),
-        FontId::proportional(12.0),
+        FontId::proportional(12.0 * z),
         weak,
     );
     let (callers, callees) = call_counts(&document.graph, node);
     line(
         69.0,
         format!("called by {callers} · calls {callees}"),
-        FontId::proportional(12.0),
+        FontId::proportional(12.0 * z),
         edge_color(EdgeKind::Call),
     );
     response.on_hover_text(signature_text(document, node))
@@ -213,6 +225,8 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
 }
 
 fn page(ui: &mut egui::Ui, document: &mut Document, node: NodeIndex) -> Option<Action> {
+    ui.horizontal(|ui| zoom::buttons(ui, &mut document.zoom.page));
+    zoom::apply(ui, document.zoom.page);
     let mut action = header(ui, document, node);
     ui.add_space(8.0);
     // The bar gets its own space instead of covering the cards.
@@ -271,7 +285,12 @@ fn header(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<Act
     });
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&info.name).size(26.0).monospace().strong());
+        ui.label(
+            RichText::new(&info.name)
+                .size(26.0 * document.zoom.page)
+                .monospace()
+                .strong(),
+        );
         egui::Frame::new()
             .fill(fill)
             .stroke(Stroke::new(1.0, accent))
@@ -293,6 +312,8 @@ fn header(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<Act
 /// right. Returns the neighbor that was clicked.
 fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<NodeIndex> {
     let graph = &document.graph;
+    let z = document.zoom.page;
+    let row = ROW * z;
     let incoming = neighbors(graph, node, Direction::Incoming);
     let outgoing = neighbors(graph, node, Direction::Outgoing);
     if incoming.is_empty() && outgoing.is_empty() {
@@ -300,12 +321,12 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
         return None;
     }
     let rows = incoming.len().max(outgoing.len()).clamp(1, MAX_DRAWN);
-    let height = rows as f32 * ROW + 40.0;
+    let height = rows as f32 * row + 40.0 * z;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let painter = ui.painter_at(rect);
-    let width = (rect.width() * 0.26).clamp(110.0, 240.0);
-    let size = vec2(width, 32.0);
-    let center = Rect::from_center_size(rect.center(), vec2(width, 44.0));
+    let width = ((rect.width() * 0.26).clamp(110.0, 240.0) * z).min(rect.width() * 0.3);
+    let size = vec2(width, 32.0 * z);
+    let center = Rect::from_center_size(rect.center(), vec2(width, 44.0 * z));
     let weak = ui.visuals().weak_text_color();
     for (x, align, text) in [
         (rect.left(), Align2::LEFT_TOP, "Comes from"),
@@ -315,7 +336,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
             pos2(x, rect.top()),
             align,
             text,
-            FontId::proportional(12.0),
+            FontId::proportional(12.0 * z),
             weak,
         );
     }
@@ -323,14 +344,14 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
     let mut clicked = None;
     let mut side = |list: &[Neighbor], left: bool| {
         let shown = list.len().min(MAX_DRAWN);
-        let top = rect.center().y - shown as f32 * ROW / 2.0 + ROW / 2.0;
+        let top = rect.center().y - shown as f32 * row / 2.0 + row / 2.0;
         let x = if left {
             rect.left() + width / 2.0
         } else {
             rect.right() - width / 2.0
         };
         for (i, neighbor) in list.iter().take(shown).enumerate() {
-            let y = top + i as f32 * ROW;
+            let y = top + i as f32 * row;
             let area = Rect::from_center_size(pos2(x, y), size);
             for kind in &neighbor.kinds {
                 // Values returned by a callee travel back towards the center.
@@ -361,6 +382,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
                 &info.name,
                 info.category,
                 response.hovered(),
+                z,
             );
             let tip = format!("{} (line {})", info.name, neighbor.line);
             if response.on_hover_text(tip).clicked() {
@@ -369,10 +391,10 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
         }
         if list.len() > shown {
             painter.text(
-                pos2(x, top + shown as f32 * ROW - ROW / 2.0),
+                pos2(x, top + shown as f32 * row - row / 2.0),
                 Align2::CENTER_TOP,
                 format!("+{} more below", list.len() - shown),
-                FontId::proportional(12.0),
+                FontId::proportional(12.0 * z),
                 weak,
             );
         }
@@ -385,6 +407,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
         &graph[node].name,
         graph[node].category,
         true,
+        z,
     );
     painter.rect_stroke(
         center,
@@ -395,18 +418,25 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
     clicked
 }
 
-fn block(painter: &egui::Painter, area: Rect, name: &str, category: NodeCategory, lit: bool) {
+fn block(
+    painter: &egui::Painter,
+    area: Rect,
+    name: &str,
+    category: NodeCategory,
+    lit: bool,
+    z: f32,
+) {
     let (fill, border) = category_colors(category);
     let corner = CornerRadius::same(8);
     let fill = if lit { fill } else { fill.gamma_multiply(0.75) };
     painter.rect_filled(area, corner, fill);
     painter.rect_stroke(area, corner, Stroke::new(1.0, border), StrokeKind::Inside);
-    let max = ((area.width() - 12.0) / 7.5) as usize;
+    let max = ((area.width() - 12.0) / (7.5 * z)) as usize;
     painter.text(
         area.center(),
         Align2::CENTER_CENTER,
         shorten(name, max),
-        FontId::monospace(12.0),
+        FontId::monospace(12.0 * z),
         Color32::from_gray(235),
     );
 }
@@ -443,12 +473,13 @@ fn code(ui: &mut egui::Ui, document: &mut Document, first: usize, last: usize) {
     let jump = document.source.take_jump();
     let highlighted = document.source.highlighted();
     let lines = document.source.lines(first, last);
-    let row_height = ui.fonts_mut(|f| f.row_height(&FontId::monospace(13.0)));
+    let z = document.zoom.page;
+    let row_height = ui.fonts_mut(|f| f.row_height(&FontId::monospace(13.0 * z)));
     let mut area = egui::ScrollArea::both()
         .id_salt("function_code")
-        .max_height(CODE_HEIGHT)
+        .max_height(CODE_HEIGHT * z)
         // Inside the page scroll area there is no height left to shrink to.
-        .min_scrolled_height(CODE_HEIGHT);
+        .min_scrolled_height(CODE_HEIGHT * z);
     if let Some(line) = jump {
         let stride = row_height + ui.spacing().item_spacing.y;
         area = area.vertical_scroll_offset(line.saturating_sub(first + 2) as f32 * stride);
@@ -458,8 +489,9 @@ fn code(ui: &mut egui::Ui, document: &mut Document, first: usize, last: usize) {
             let number = first + index;
             let marked = highlighted.is_some_and(|(a, b)| (a..=b).contains(&number));
             let background = ui.painter().add(Shape::Noop);
-            let response = ui
-                .add(egui::Label::new(lines[index].clone()).wrap_mode(egui::TextWrapMode::Extend));
+            let response = ui.add(
+                egui::Label::new(scaled(&lines[index], z)).wrap_mode(egui::TextWrapMode::Extend),
+            );
             if marked {
                 let mut rect = response.rect;
                 rect.max.x = ui.clip_rect().max.x;
@@ -522,6 +554,9 @@ mod tests {
             for node in document.graph.node_indices().collect::<Vec<_>>() {
                 document.perform(Action::Open(node));
                 render(&mut document, 1200.0);
+                render(&mut document, 600.0);
+                document.zoom.page = 2.0;
+                document.zoom.list = 0.7;
                 render(&mut document, 600.0);
             }
         }

@@ -168,15 +168,14 @@ fn syntax_errors_are_reported_and_calls_are_not_fully_resolved() {
 fn recognizes_supported_extensions() {
     assert_eq!(
         Language::from_path(Path::new("example.PY")),
-        Some(Language::Python)
+        Language::Python
     );
     for name in ["example.js", "example.mjs", "example.cjs"] {
-        assert_eq!(
-            Language::from_path(Path::new(name)),
-            Some(Language::JavaScript)
-        );
+        assert_eq!(Language::from_path(Path::new(name)), Language::JavaScript);
     }
-    assert_eq!(Language::from_path(Path::new("example.txt")), None);
+    for name in ["node-script", "example.txt", "example.JS"] {
+        assert_eq!(Language::from_path(Path::new(name)), Language::JavaScript);
+    }
 }
 
 #[test]
@@ -283,4 +282,110 @@ fn variadic_parameters_and_deleted_names_are_not_resolved_as_receivers() {
             .filter(|c| c.caller == Some(g))
             .all(|c| !matches!(c.target, CallTarget::Local(_)))
     );
+}
+
+#[test]
+fn match_captures_shadow_outer_functions() {
+    let result = analyze(
+        "def save(): pass\ndef a(x):\n    match x:\n        case save: save()\ndef b(x):\n    match x:\n        case [save, *rest]: save()\ndef c(x):\n    match x:\n        case {'x': save, **rest}: save()\n",
+    );
+    assert!(result.syntax_issues.is_empty());
+    for name in ["a", "b", "c"] {
+        let call = result
+            .calls
+            .iter()
+            .find(|c| c.caller == Some(id(&result, name)))
+            .unwrap();
+        assert!(matches!(call.target, CallTarget::Unknown(_)));
+        assert_eq!(call.confidence, Confidence::Unresolved);
+    }
+}
+
+#[test]
+fn match_values_and_class_names_are_not_captures() {
+    let result =
+        analyze("def save(): pass\ndef a(x):\n    match x:\n        case save(value): save()\n");
+    let call = result
+        .calls
+        .iter()
+        .find(|c| c.caller == Some(id(&result, "a")))
+        .unwrap();
+    assert_eq!(call.target, CallTarget::Local(id(&result, "save")));
+}
+
+#[test]
+fn wildcard_import_can_replace_a_function() {
+    let result = analyze(
+        "def save(): pass\nsave()\nfrom other import *\nsave()\ndef later():\n    save()\n",
+    );
+    assert!(result.syntax_issues.is_empty());
+    assert_eq!(result.calls[0].confidence, Confidence::Resolved);
+    assert_ne!(result.calls[1].confidence, Confidence::Resolved);
+    assert_ne!(result.calls[2].confidence, Confidence::Resolved);
+}
+
+#[test]
+fn calls_before_a_definition_are_not_resolved() {
+    let result = analyze("later()\ndef later(): pass\nlater()\n");
+    assert!(result.syntax_issues.is_empty());
+    assert_eq!(result.calls[0].confidence, Confidence::Unresolved);
+    assert!(!matches!(result.calls[0].target, CallTarget::Local(_)));
+    assert_eq!(
+        result.calls[1].target,
+        CallTarget::Local(id(&result, "later"))
+    );
+    assert_eq!(result.calls[1].confidence, Confidence::Resolved);
+}
+
+#[test]
+fn nonlocal_reaches_the_nearest_enclosing_function_binding() {
+    let result = analyze(
+        "def outer():\n    def target(): pass\n    def middle():\n        def inner():\n            nonlocal target\n            target = replacement\n    target()\n",
+    );
+    assert!(result.syntax_issues.is_empty());
+    let call = result
+        .calls
+        .iter()
+        .find(|c| c.caller == Some(id(&result, "outer")))
+        .unwrap();
+    assert_ne!(call.confidence, Confidence::Resolved);
+}
+
+#[test]
+fn nonlocal_does_not_invalidate_a_more_distant_binding() {
+    let result = analyze(
+        "def outer():\n    def target(): pass\n    def middle():\n        def target(): pass\n        def inner():\n            nonlocal target\n            target = replacement\n        target()\n    target()\n",
+    );
+    let outer = result
+        .calls
+        .iter()
+        .find(|c| c.caller == Some(id(&result, "outer")))
+        .unwrap();
+    let middle = result
+        .calls
+        .iter()
+        .find(|c| c.caller == Some(id(&result, "middle")))
+        .unwrap();
+    assert_eq!(outer.confidence, Confidence::Resolved);
+    assert_ne!(middle.confidence, Confidence::Resolved);
+}
+
+#[test]
+fn deeply_nested_python_identifiers_do_not_overflow() {
+    let source = format!("value = {}x{}\n", "(".repeat(10_000), ")".repeat(10_000));
+    let result = analyze(&source);
+    assert!(result.syntax_issues.is_empty());
+}
+
+#[test]
+fn nested_class_patterns_bind_only_capture_names() {
+    let result = analyze(
+        "def save(): pass\ndef Point(): pass\ndef a(x):\n    match x:\n        case Point(value=save): save()\n",
+    );
+    let call = result
+        .calls
+        .iter()
+        .find(|c| c.caller == Some(id(&result, "a")))
+        .unwrap();
+    assert!(matches!(call.target, CallTarget::Unknown(_)));
 }

@@ -69,6 +69,7 @@ Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XD
 ## Quick start
 
 1. Click **Open file…** and choose a `.js`, `.mjs`, `.cjs` or `.py` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
+   Files with other extensions or no extension use the JavaScript parser.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
 3. Click a node to inspect it.
 

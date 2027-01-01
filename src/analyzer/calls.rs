@@ -22,6 +22,12 @@ const ROOT: usize = 0;
 mod python;
 
 #[derive(Clone, Copy)]
+enum PythonRedirect {
+    Global,
+    Nonlocal,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Binding {
     Function(usize),
     /// Object literal or class, identified by its syntax node.
@@ -56,6 +62,7 @@ pub(super) struct Scope {
 
 struct PendingCall {
     scope: usize,
+    position: usize,
     callee: Callee,
     location: SourceLocation,
 }
@@ -79,6 +86,12 @@ pub(super) struct Collector<'s> {
     /// Python scopes become active at the body, after default values and bases.
     python_bodies: HashMap<usize, usize>,
     python_classes: HashSet<usize>,
+    python_functions: HashSet<usize>,
+    python_redirects: HashMap<usize, HashMap<String, PythonRedirect>>,
+    python_definitions: HashMap<(usize, String), usize>,
+    python_wildcards: HashMap<usize, Vec<usize>>,
+    /// Parent label information for the iterative Python walk.
+    python_parents: Vec<(usize, Option<usize>, bool)>,
     /// Open scopes as `(syntax depth, scope index)`.
     open: Vec<(usize, usize)>,
     /// `(scope, name, assigned function)` for every reassignment.
@@ -113,6 +126,11 @@ impl<'s> Collector<'s> {
             }],
             python_bodies: HashMap::new(),
             python_classes: HashSet::new(),
+            python_functions: HashSet::new(),
+            python_redirects: HashMap::new(),
+            python_definitions: HashMap::new(),
+            python_wildcards: HashMap::new(),
+            python_parents: Vec::new(),
             open: Vec::new(),
             assignments: Vec::new(),
             members: HashMap::new(),
@@ -233,6 +251,7 @@ impl<'s> Collector<'s> {
                     let immediate = is_function(callee).then(|| callee.id());
                     let call = PendingCall {
                         scope,
+                        position: node.start_byte(),
                         callee: self.callee(callee),
                         location: SourceLocation::of(node),
                     };
@@ -258,6 +277,13 @@ impl<'s> Collector<'s> {
 
     /// Closes the scope opened by the node at `depth`, if any.
     pub(super) fn leave(&mut self, depth: usize) {
+        if self
+            .python_parents
+            .last()
+            .is_some_and(|(d, _, _)| *d == depth)
+        {
+            self.python_parents.pop();
+        }
         if self.open.last().is_some_and(|&(open, _)| open == depth) {
             self.open.pop();
         }
@@ -509,11 +535,48 @@ impl<'s> Collector<'s> {
     /// Scope that declares `name` as seen from `scope`.
     pub(super) fn lookup(&self, mut scope: usize, name: &str) -> Option<(usize, Binding)> {
         loop {
+            if let Some(redirect) = self
+                .python_redirects
+                .get(&scope)
+                .and_then(|names| names.get(name))
+            {
+                scope = match redirect {
+                    PythonRedirect::Global if scope != ROOT => ROOT,
+                    PythonRedirect::Global => return None,
+                    PythonRedirect::Nonlocal => self.python_nonlocal_scope(scope, name)?,
+                };
+                continue;
+            }
             if let Some(&binding) = self.scopes[scope].bindings.get(name) {
                 return Some((scope, binding));
             }
             scope = self.scopes[scope].parent?;
         }
+    }
+
+    /// Find the nearest enclosing function that actually binds a nonlocal name.
+    fn python_nonlocal_scope(&self, scope: usize, name: &str) -> Option<usize> {
+        let mut parent = self.scopes[scope].parent;
+        while let Some(index) = parent {
+            let redirected = self
+                .python_redirects
+                .get(&index)
+                .is_some_and(|names| names.contains_key(name));
+            if self.python_functions.contains(&index)
+                && !redirected
+                && self.scopes[index].bindings.contains_key(name)
+            {
+                return Some(index);
+            }
+            parent = self.scopes[index].parent;
+        }
+        None
+    }
+
+    fn python_redirected(&self, scope: usize, name: &str) -> bool {
+        self.python_redirects
+            .get(&scope)
+            .is_some_and(|names| names.contains_key(name))
     }
 
     /// A syntax error anywhere may hide a declaration that would change what a
@@ -579,7 +642,11 @@ impl<'s> Collector<'s> {
         declared.sort_unstable();
         let mut lines: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
         for (scope, name, line) in &self.reads {
-            if let Some((found, Binding::Parameter(_))) = self.lookup(*scope, name) {
+            if let Some((
+                found,
+                Binding::Parameter(_) | Binding::Instance(_, _) | Binding::ClassReceiver(_, _),
+            )) = self.lookup(*scope, name)
+            {
                 let lines = lines.entry((found, name)).or_default();
                 if lines.last() != Some(line) {
                     lines.push(*line);
@@ -622,8 +689,26 @@ impl<'s> Collector<'s> {
                     [Some(id)] => Some(*id),
                     _ => None,
                 };
+                let definition = found.and_then(|(scope, _)| {
+                    self.python_definitions.get(&(scope, name.clone())).copied()
+                });
+                if self.language == Language::Python
+                    && found.is_some_and(|(scope, _)| scope == call.scope)
+                    && definition.is_some_and(|end| call.position < end)
+                {
+                    return unknown(Some(name.clone()));
+                }
+                let wildcard_may_replace = self.language == Language::Python
+                    && found.is_some_and(|(scope, _)| {
+                        self.python_wildcards.get(&scope).is_some_and(|imports| {
+                            imports.iter().any(|&position| {
+                                definition.is_none_or(|end| position > end)
+                                    && (scope != call.scope || position < call.position)
+                            })
+                        })
+                    });
                 match found.map(|(_, binding)| binding) {
-                    Some(Binding::Function(id)) if written.is_empty() => {
+                    Some(Binding::Function(id)) if written.is_empty() && !wildcard_may_replace => {
                         (CallTarget::Local(id), Confidence::Resolved)
                     }
                     Some(Binding::Function(id) | Binding::Decorated(id)) => {

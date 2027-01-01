@@ -18,12 +18,11 @@ pub enum Language {
 }
 
 impl Language {
-    /// Detects supported languages from a file extension.
-    pub fn from_path(path: &std::path::Path) -> Option<Self> {
-        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "js" | "mjs" | "cjs" => Some(Self::JavaScript),
-            "py" => Some(Self::Python),
-            _ => None,
+    /// Detects Python by extension. Other files retain the JavaScript default.
+    pub fn from_path(path: &std::path::Path) -> Self {
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some(extension) if extension.eq_ignore_ascii_case("py") => Self::Python,
+            _ => Self::JavaScript,
         }
     }
 

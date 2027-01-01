@@ -148,3 +148,60 @@ pub(super) fn method_mode(node: Node<'_>, source: &str) -> (bool, bool) {
     }
     (static_method, class_method)
 }
+
+/// Names bound by a match case. Dotted values and class names are references.
+pub(super) fn match_captures<'tree>(case: Node<'tree>, source: &str) -> Vec<Node<'tree>> {
+    let mut pending = Vec::new();
+    let mut cursor = case.walk();
+    pending.extend(
+        case.named_children(&mut cursor)
+            .filter(|n| n.kind() == "case_pattern"),
+    );
+    let mut captures = Vec::new();
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "identifier" => {
+                if text(node, source) != "_" {
+                    captures.push(node);
+                }
+            }
+            "dotted_name" => {
+                let mut cursor = node.walk();
+                let mut parts = node.named_children(&mut cursor);
+                if let Some(name) = parts.next()
+                    && parts.next().is_none()
+                {
+                    pending.push(name);
+                }
+            }
+            "class_pattern" => {
+                // The first dotted name names the class being matched.
+                let mut cursor = node.walk();
+                pending.extend(
+                    node.named_children(&mut cursor)
+                        .filter(|n| n.kind() == "case_pattern"),
+                );
+            }
+            "keyword_pattern" => {
+                // The first identifier is the attribute name.
+                pending.extend(node.named_child(1));
+            }
+            "dict_pattern" => {
+                let mut cursor = node.walk();
+                pending.extend(node.children_by_field_name("value", &mut cursor));
+                let mut cursor = node.walk();
+                pending.extend(
+                    node.named_children(&mut cursor)
+                        .filter(|n| n.kind() == "splat_pattern"),
+                );
+            }
+            "case_pattern" | "as_pattern" | "list_pattern" | "tuple_pattern" | "union_pattern"
+            | "splat_pattern" => {
+                let mut cursor = node.walk();
+                pending.extend(node.named_children(&mut cursor));
+            }
+            _ => {}
+        }
+    }
+    captures
+}

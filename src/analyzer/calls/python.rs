@@ -2,11 +2,22 @@
 
 use tree_sitter::Node;
 
-use super::{Binding, Callee, Collector, PendingCall, Sink, SourceLocation};
+use super::{Binding, Callee, Collector, PendingCall, PythonRedirect, Sink, SourceLocation};
 use crate::analyzer::python;
 
 impl Collector<'_> {
     pub(super) fn enter_python(&mut self, node: Node<'_>, depth: usize, function: Option<usize>) {
+        let is_label = self
+            .python_parents
+            .last()
+            .is_some_and(|(_, label, all)| *all || *label == Some(node.id()));
+        let label = match node.kind() {
+            "attribute" => node.child_by_field_name("attribute").map(|n| n.id()),
+            "keyword_argument" => node.child_by_field_name("name").map(|n| n.id()),
+            _ => None,
+        };
+        self.python_parents
+            .push((depth, label, node.kind() == "type"));
         if let Some(scope) = self.python_bodies.remove(&node.id()) {
             self.open.push((depth, scope));
         }
@@ -19,7 +30,12 @@ impl Collector<'_> {
             "class_definition" => {
                 if let Some(name) = node.child_by_field_name("name") {
                     self.written_nodes.insert(name.id());
-                    self.declare(scope, self.text(name), Binding::Class(node.id()));
+                    let label = self.text(name);
+                    if self.python_redirected(scope, &label) {
+                        self.assignments.push((scope, label, None));
+                    } else {
+                        self.declare(scope, label, Binding::Class(node.id()));
+                    }
                 }
                 let inner = self.push_scope(depth, None);
                 self.open.pop();
@@ -31,17 +47,13 @@ impl Collector<'_> {
                     self.python_bodies.insert(body.id(), inner);
                 }
             }
-            "identifier" if !self.written_nodes.contains(&node.id()) => {
-                // Attribute names and keyword labels do not read local variables.
-                let is_label = node.parent().is_some_and(|p| {
-                    (p.kind() == "attribute" && p.child_by_field_name("attribute") == Some(node))
-                        || (p.kind() == "keyword_argument"
-                            && p.child_by_field_name("name") == Some(node))
-                        || (p.kind() == "type")
-                });
-                if !is_label {
-                    self.reads
-                        .push((scope, self.text(node), node.start_position().row + 1));
+            "identifier" if !is_label && !self.written_nodes.contains(&node.id()) => {
+                self.reads
+                    .push((scope, self.text(node), node.start_position().row + 1));
+            }
+            "case_clause" => {
+                for name in python::match_captures(node, self.source) {
+                    self.python_bind_unknown(scope, name);
                 }
             }
             "return_statement" => {
@@ -61,11 +73,13 @@ impl Collector<'_> {
                     let is_lambda =
                         value.is_some_and(|v| super::unparenthesized(v).kind() == "lambda");
                     let initializer = target.kind() == "identifier"
-                        && !self.scopes[scope].bindings.contains_key(&self.text(target));
+                        && !self.scopes[scope].bindings.contains_key(&self.text(target))
+                        && !self.python_redirected(scope, &self.text(target));
                     for name in python::names(target) {
                         self.written_nodes.insert(name.id());
                         let label = self.text(name);
-                        let exists = self.scopes[scope].bindings.contains_key(&label);
+                        let exists = self.scopes[scope].bindings.contains_key(&label)
+                            || self.python_redirected(scope, &label);
                         if is_lambda && target.kind() == "identifier" {
                             // The lambda is bound when visited.
                         } else {
@@ -122,18 +136,32 @@ impl Collector<'_> {
                 {
                     self.written_nodes.insert(name.id());
                     let label = self.text(name);
-                    self.scopes[scope]
-                        .bindings
-                        .insert(label.clone(), Binding::Ambiguous);
-                    let target_scope = if node.kind() == "global_statement" {
-                        0
+                    let redirect = if node.kind() == "global_statement" {
+                        PythonRedirect::Global
                     } else {
-                        self.scopes[scope].parent.unwrap_or(0)
+                        PythonRedirect::Nonlocal
                     };
-                    self.assignments.push((target_scope, label, None));
+                    self.python_redirects
+                        .entry(scope)
+                        .or_default()
+                        .insert(label.clone(), redirect);
+                    // Resolve the destination after the entire file has been collected.
+                    self.assignments.push((scope, label, None));
                 }
             }
             "import_statement" | "import_from_statement" => {
+                if node.kind() == "import_from_statement" {
+                    let mut cursor = node.walk();
+                    if node
+                        .named_children(&mut cursor)
+                        .any(|n| n.kind() == "wildcard_import")
+                    {
+                        self.python_wildcards
+                            .entry(scope)
+                            .or_default()
+                            .push(node.end_byte());
+                    }
+                }
                 let mut cursor = node.walk();
                 for name in node.children_by_field_name("name", &mut cursor) {
                     let binding = match name.kind() {
@@ -153,6 +181,7 @@ impl Collector<'_> {
                     let immediate = (callee.kind() == "lambda").then_some(callee.id());
                     let call = PendingCall {
                         scope,
+                        position: node.start_byte(),
                         callee: self.python_callee(callee),
                         location: SourceLocation::of(node),
                     };
@@ -197,7 +226,13 @@ impl Collector<'_> {
             } else {
                 Binding::Function(id)
             };
-            self.declare(outer, label.clone(), binding);
+            if self.python_redirected(outer, &label) {
+                self.assignments.push((outer, label.clone(), Some(id)));
+            } else {
+                self.python_definitions
+                    .insert((outer, label.clone()), node.end_byte());
+                self.declare(outer, label.clone(), binding);
+            }
             if let Some(class) = class {
                 self.add_member(class.id(), label.clone(), true, id);
                 if !static_method {
@@ -208,14 +243,20 @@ impl Collector<'_> {
             && let Some(name) = python::lambda_binding(node)
         {
             let label = self.text(name);
-            if self.scopes[outer].bindings.contains_key(&label) {
+            if self.scopes[outer].bindings.contains_key(&label)
+                || self.python_redirected(outer, &label)
+            {
                 self.assignments.push((outer, label, Some(id)));
             } else {
+                let end = crate::analyzer::functions::owner(node)
+                    .map_or(node.end_byte(), |(parent, _)| parent.end_byte());
+                self.python_definitions.insert((outer, label.clone()), end);
                 self.declare(outer, label, Binding::Function(id));
             }
         }
         let inner = self.push_scope(depth, Some((id, None)));
         self.open.pop();
+        self.python_functions.insert(inner);
         if let Some(body) = node.child_by_field_name("body") {
             self.python_bodies.insert(body.id(), inner);
         }
@@ -254,7 +295,9 @@ impl Collector<'_> {
         for name in python::names(target) {
             self.written_nodes.insert(name.id());
             let label = self.text(name);
-            if self.scopes[scope].bindings.contains_key(&label) {
+            if self.scopes[scope].bindings.contains_key(&label)
+                || self.python_redirected(scope, &label)
+            {
                 self.assignments.push((scope, label, None));
             } else {
                 self.declare(scope, label, Binding::Value);

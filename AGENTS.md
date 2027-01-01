@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working on CodeAtlas, a native Rust desktop app (egui/eframe) that statically analyzes one JavaScript file and shows it as an interactive graph.
+Guidance for coding agents working on CodeAtlas, a native Rust desktop app (egui/eframe) that statically analyzes one JavaScript or Python file and shows it as an interactive graph.
 
 Read `PROJECT_STATUS.md` first, then only the files your task needs. `docs/OVERVIEW.md` says what each file does; `CLAUDE.md` is the full specification.
 
@@ -24,15 +24,15 @@ CI runs formatting, clippy, tests and a release build on Linux and Windows. All 
 | `src/graph/` | `petgraph` model, builder, layout, renderer |
 | `src/services/` | File loading |
 | `src/editor/`, `src/ui/`, `src/app.rs` | Source view, panels, application state |
-| `tests/` | Integration tests and JavaScript fixtures |
+| `tests/` | Integration tests and JavaScript and Python fixtures |
 
 `analyzer`, `models`, `graph` and `services` form the library (`src/lib.rs`); the interface modules belong to the binary.
 
 ## Rules
 
-- Never execute the analyzed JavaScript.
+- Never execute analyzed source code.
 - Never invent a relationship. If it cannot be established, mark it partial or unresolved.
-- The application is Rust only. JavaScript is input data.
+- The application is Rust only. JavaScript and Python are input data.
 - Keep the analyzer and graph model independent of the interface.
 - Analyze once per opened file, never per frame.
 - Walk syntax trees iteratively: deeply nested input must not overflow the stack. `TreeCursor::depth` is linear, so track depth yourself.

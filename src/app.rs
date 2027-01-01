@@ -37,8 +37,7 @@ pub struct Document {
 impl Document {
     fn open(path: PathBuf) -> Result<Self, String> {
         let fail = |error: &dyn std::error::Error| format!("{}: {error}", path.display());
-        let language = Language::from_path(&path)
-            .ok_or_else(|| "Unsupported file type. Open a JavaScript or Python file.".to_owned())?;
+        let language = Language::from_path(&path);
         let text = file_loader::load(&path).map_err(|e| fail(&e))?;
         let analysis = analyzer::analyze_with_language(&text, language).map_err(|e| fail(&e))?;
         let graph = graph::build(&analysis);

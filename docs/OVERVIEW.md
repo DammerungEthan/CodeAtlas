@@ -1,0 +1,165 @@
+# CodeAtlas: the project and its files
+
+[Versión en español](OVERVIEW.es.md)
+
+## What it is
+
+CodeAtlas is a desktop application written in Rust that helps you understand a JavaScript file. It reads the file and draws a graph: each function is a node, and the lines show who calls whom, which values move between functions and what each one returns.
+
+The analysis is **static**: the code is read, never executed.
+
+## How it works
+
+```text
+.js file
+   │  services/file_loader   reads the text
+   ▼
+analyzer/                    builds the syntax tree and extracts
+   │                         functions, calls and data flow
+   ▼
+graph/builder                turns the results into a graph
+   ▼
+graph/layout + renderer      places and draws the nodes
+   ▼
+app.rs + ui/ + editor/       window, source code and inspector
+```
+
+A file is analyzed once, when opened. Each frame only draws.
+
+Example:
+
+```js
+const data = getData();
+const result = calculate(data);
+display(result);
+```
+
+CodeAtlas sees three calls, that the result of `getData` reaches `calculate` through `data`, and that the result of `calculate` reaches `display` through `result`.
+
+## Concepts
+
+| Concept | Meaning |
+| --- | --- |
+| Node | A function, a method, the top-level code or an external callee |
+| Call (blue) | One function calls another |
+| Data flow (orange) | A value moves from one function to another |
+| Return (green) | A result goes back to the caller and is used |
+| `resolved` | Direct evidence in the code |
+| `partial` | Likely, but could differ at run time |
+| `unresolved` | External or unknowable |
+
+The main rule is never to invent connections: when in doubt, a relationship is marked partial or unresolved.
+
+## Files
+
+### Root
+
+| File | Purpose |
+| --- | --- |
+| `Cargo.toml` | Project name, version and dependencies |
+| `Cargo.lock` | Exact dependency versions, for repeatable builds |
+| `README.md` | Introduction, installation and limitations |
+| `LICENSE` | MIT license |
+| `CLAUDE.md` | Project specification |
+| `PROJECT_STATUS.md` | Current state, limitations and verification |
+| `.gitignore` | Files git does not track |
+| `.gitattributes` | Same line endings on Linux and Windows |
+| `.github/workflows/ci.yml` | Builds and tests on Linux and Windows with GitHub Actions |
+
+### `src/`: startup and state
+
+| File | Purpose |
+| --- | --- |
+| `main.rs` | Entry point: creates the window |
+| `lib.rs` | Exposes the analyzer, graph, models and services |
+| `app.rs` | Application state, panel layout, file opening and navigation |
+
+### `src/analyzer/`: code analysis
+
+| File | Purpose |
+| --- | --- |
+| `mod.rs` | Defines what the module offers |
+| `parser.rs` | Runs Tree-sitter, walks the tree and records syntax errors |
+| `functions.rs` | Recognizes functions and methods; gets name and parameters |
+| `calls.rs` | Tracks scopes and decides which function each call refers to |
+| `data_flow.rs` | Follows values through variables and parameters; summarizes `return` |
+| `source_location.rs` | Line and column of an element |
+
+### `src/models/`: data types
+
+| File | Purpose |
+| --- | --- |
+| `mod.rs` | Gathers the types |
+| `function_info.rs` | What is known about a function: kind, parameters, returns |
+| `relationship.rs` | Calls, value flows and confidence level |
+
+### `src/graph/`: the graph
+
+| File | Purpose |
+| --- | --- |
+| `mod.rs` | Defines what the module offers |
+| `model.rs` | Node and edge types, on top of `petgraph` |
+| `builder.rs` | Builds the graph from the analysis |
+| `layout.rs` | Places nodes in columns, from callers to callees |
+| `renderer.rs` | Draws the graph; handles zoom, dragging and selection |
+
+### `src/services/`: system access
+
+| File | Purpose |
+| --- | --- |
+| `mod.rs` | Declares the services |
+| `file_loader.rs` | Reads the file and explains failures (missing, not UTF-8, etc.) |
+
+### `src/editor/`: source view
+
+| File | Purpose |
+| --- | --- |
+| `mod.rs` | Declares the module |
+| `syntax.rs` | Syntax highlighting with `syntect` |
+| `source_view.rs` | Lists the code, marks lines and scrolls to them |
+
+### `src/ui/`: interface
+
+| File | Purpose |
+| --- | --- |
+| `mod.rs` | Declares the panels |
+| `toolbar.rs` | Top bar: open, fit, reset and filters |
+| `sidebar.rs` | Left panel with the source |
+| `graph_panel.rs` | Central panel: graph and syntax warnings |
+| `inspector.rs` | Bottom panel with details of the selected node |
+| `theme.rs` | Dark theme |
+
+### `tests/`
+
+| File | Purpose |
+| --- | --- |
+| `parser_tests.rs` | Functions, parameters, locations and file loading |
+| `graph_tests.rs` | Calls, scoping and graph layout |
+| `data_flow_tests.rs` | Data flow and returns |
+| `fixtures/functions.js` | Every supported way of declaring a function |
+| `fixtures/calls.js` | Small example of calls and data |
+| `fixtures/demo.js` | Fuller example for trying the interface |
+| `fixtures/invalid.js` | Code with a syntax error |
+| `fixtures/empty.js` | Empty file |
+| `fixtures/bom.js` | File with a byte order mark |
+| `fixtures/invalid_utf8.js` | File that is not UTF-8 |
+
+### `docs/`
+
+| File | Purpose |
+| --- | --- |
+| `OVERVIEW.md` | This document |
+| `OVERVIEW.es.md` | The same, in Spanish |
+| `screenshot.png` | Screenshot used in the README |
+
+## Technologies
+
+| Library | Used for |
+| --- | --- |
+| `eframe` / `egui` | Window and interface |
+| `tree-sitter` and `tree-sitter-javascript` | Syntax parsing |
+| `petgraph` | Graph structure |
+| `syntect` | Syntax highlighting |
+| `rfd` | Open file dialog |
+
+Limitations are listed in the [README](../README.md#known-limitations).

@@ -1,0 +1,165 @@
+# CodeAtlas: el proyecto y sus archivos
+
+[English version](OVERVIEW.md)
+
+## Qué es
+
+CodeAtlas es una aplicación de escritorio escrita en Rust que ayuda a entender un archivo JavaScript. Lo lee y dibuja un grafo: cada función es un nodo, y las líneas muestran quién llama a quién, qué valores pasan de una función a otra y qué devuelve cada una.
+
+El análisis es **estático**: se lee el código, pero nunca se ejecuta.
+
+## Cómo funciona
+
+```text
+archivo .js
+   │  services/file_loader   lee el texto
+   ▼
+analyzer/                    construye el árbol sintáctico y extrae
+   │                         funciones, llamadas y flujo de datos
+   ▼
+graph/builder                convierte los resultados en un grafo
+   ▼
+graph/layout + renderer      coloca los nodos y los dibuja
+   ▼
+app.rs + ui/ + editor/       ventana, código fuente e inspector
+```
+
+El archivo se analiza una sola vez, al abrirlo. En cada fotograma solo se dibuja.
+
+Ejemplo:
+
+```js
+const data = getData();
+const result = calculate(data);
+display(result);
+```
+
+CodeAtlas ve tres llamadas, que el resultado de `getData` llega a `calculate` mediante `data`, y que el de `calculate` llega a `display` mediante `result`.
+
+## Conceptos
+
+| Concepto | Significado |
+| --- | --- |
+| Nodo | Una función, un método, el código de nivel superior o una llamada externa |
+| Llamada (azul) | Una función llama a otra |
+| Flujo de datos (naranja) | Un valor pasa de una función a otra |
+| Retorno (verde) | El resultado vuelve a quien llamó y se usa |
+| `resolved` | Hay evidencia directa en el código |
+| `partial` | Es probable, pero podría cambiar al ejecutarse |
+| `unresolved` | Es externo o no se puede saber |
+
+La regla principal es no inventar conexiones: ante la duda, la relación se marca como parcial o sin resolver.
+
+## Archivos
+
+### Raíz
+
+| Archivo | Función |
+| --- | --- |
+| `Cargo.toml` | Nombre del proyecto, versión y dependencias |
+| `Cargo.lock` | Versiones exactas de las dependencias, para compilar siempre igual |
+| `README.md` | Presentación, instalación y límites |
+| `LICENSE` | Licencia MIT |
+| `CLAUDE.md` | Especificación del proyecto |
+| `PROJECT_STATUS.md` | Estado actual, limitaciones y verificaciones |
+| `.gitignore` | Archivos que git no guarda |
+| `.gitattributes` | Fuerza finales de línea iguales en Linux y Windows |
+| `.github/workflows/ci.yml` | Compila y prueba en Linux y Windows con GitHub Actions |
+
+### `src/`: arranque y estado
+
+| Archivo | Función |
+| --- | --- |
+| `main.rs` | Punto de entrada: crea la ventana |
+| `lib.rs` | Expone el analizador, el grafo, los modelos y los servicios |
+| `app.rs` | Estado de la aplicación, reparto de paneles, apertura de archivos y navegación |
+
+### `src/analyzer/`: análisis del código
+
+| Archivo | Función |
+| --- | --- |
+| `mod.rs` | Define lo que el módulo ofrece |
+| `parser.rs` | Usa Tree-sitter, recorre el árbol y registra errores de sintaxis |
+| `functions.rs` | Reconoce funciones y métodos; obtiene nombre y parámetros |
+| `calls.rs` | Lleva la cuenta de los ámbitos y decide a qué función apunta cada llamada |
+| `data_flow.rs` | Sigue valores por variables y parámetros; resume los `return` |
+| `source_location.rs` | Posición (línea y columna) de un elemento |
+
+### `src/models/`: tipos de datos
+
+| Archivo | Función |
+| --- | --- |
+| `mod.rs` | Reúne los tipos |
+| `function_info.rs` | Datos de una función: tipo, parámetros, retornos |
+| `relationship.rs` | Llamadas, flujos de valores y nivel de confianza |
+
+### `src/graph/`: el grafo
+
+| Archivo | Función |
+| --- | --- |
+| `mod.rs` | Define lo que el módulo ofrece |
+| `model.rs` | Tipos de nodo y de conexión, sobre `petgraph` |
+| `builder.rs` | Construye el grafo a partir del análisis |
+| `layout.rs` | Coloca los nodos en columnas, de quien llama a quien es llamado |
+| `renderer.rs` | Dibuja el grafo y gestiona zoom, arrastre y selección |
+
+### `src/services/`: acceso al sistema
+
+| Archivo | Función |
+| --- | --- |
+| `mod.rs` | Declara los servicios |
+| `file_loader.rs` | Lee el archivo y explica los errores (no existe, no es UTF-8, etc.) |
+
+### `src/editor/`: vista del código
+
+| Archivo | Función |
+| --- | --- |
+| `mod.rs` | Declara el módulo |
+| `syntax.rs` | Resaltado de sintaxis con `syntect` |
+| `source_view.rs` | Lista el código, marca líneas y se desplaza hasta ellas |
+
+### `src/ui/`: interfaz
+
+| Archivo | Función |
+| --- | --- |
+| `mod.rs` | Declara los paneles |
+| `toolbar.rs` | Barra superior: abrir, ajustar, reiniciar y filtros |
+| `sidebar.rs` | Panel izquierdo con el código |
+| `graph_panel.rs` | Panel central: grafo y avisos de sintaxis |
+| `inspector.rs` | Panel inferior con los detalles del nodo seleccionado |
+| `theme.rs` | Tema oscuro |
+
+### `tests/`: pruebas
+
+| Archivo | Función |
+| --- | --- |
+| `parser_tests.rs` | Funciones, parámetros, posiciones y carga de archivos |
+| `graph_tests.rs` | Llamadas, ámbitos y disposición del grafo |
+| `data_flow_tests.rs` | Flujo de datos y retornos |
+| `fixtures/functions.js` | Todas las formas de declarar funciones |
+| `fixtures/calls.js` | Ejemplo pequeño de llamadas y datos |
+| `fixtures/demo.js` | Ejemplo más completo para probar la interfaz |
+| `fixtures/invalid.js` | Código con un error de sintaxis |
+| `fixtures/empty.js` | Archivo vacío |
+| `fixtures/bom.js` | Archivo con marca de orden de bytes |
+| `fixtures/invalid_utf8.js` | Archivo que no es UTF-8 |
+
+### `docs/`
+
+| Archivo | Función |
+| --- | --- |
+| `OVERVIEW.es.md` | Este documento |
+| `OVERVIEW.md` | El mismo, en inglés |
+| `screenshot.png` | Captura usada en el README |
+
+## Tecnologías
+
+| Biblioteca | Para qué |
+| --- | --- |
+| `eframe` / `egui` | Ventana e interfaz |
+| `tree-sitter` y `tree-sitter-javascript` | Analizar la sintaxis |
+| `petgraph` | Estructura del grafo |
+| `syntect` | Resaltado de sintaxis |
+| `rfd` | Diálogo para abrir archivos |
+
+Las limitaciones están en el [README](../README.md#known-limitations).

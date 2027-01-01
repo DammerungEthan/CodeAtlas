@@ -18,7 +18,7 @@ A file-by-file guide to the project is available in [English](docs/OVERVIEW.md) 
 
 ## Installation
 
-Download a Linux or Windows x86_64 build from the [releases page](https://github.com/DammerungEthan/CodeAtlas/releases), or build from source as follows.
+Download a Linux or Windows x86_64 build from the [releases page](https://github.com/DammerungEthan/CodeAtlas/releases), or build from source as follows. On Linux the AppImage runs on distributions with glibc 2.28 or newer: make it executable with `chmod +x` and run it.
 
 Requirements: a stable Rust toolchain ([rustup](https://rustup.rs)) and a C compiler for the Tree-sitter grammar.
 

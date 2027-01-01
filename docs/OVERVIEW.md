@@ -66,6 +66,9 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `.gitattributes` | Same line endings on Linux and Windows |
 | `.github/workflows/ci.yml` | Builds and tests on Linux and Windows with GitHub Actions |
 | `.github/workflows/release.yml` | On a `v*` tag, builds the binaries and publishes the release |
+| `packaging/linux/build-appimage.sh` | Packages the binary as an AppImage |
+| `packaging/linux/codeatlas.desktop` | Application menu entry |
+| `packaging/linux/codeatlas.svg` | Icon |
 
 ### `src/`: startup and state
 
@@ -153,6 +156,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `OVERVIEW.es.md` | The same, in Spanish |
 | `screenshot.png` | Screenshot used in the README |
 | `releases/v0.1.0.md` | Release notes for 0.1.0 |
+| `releases/v0.1.1.md` | Release notes for 0.1.1 |
 
 ## Technologies
 

@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.1.0.
+**Current phase:** Phase 7 (Release) complete. Version 0.1.1.
 
 ## Completed
 - File loading with native dialog and error messages.
@@ -9,10 +9,12 @@
 - `petgraph` graph with an interactive `egui` view: layout, pan, zoom, drag, selection, fit/reset, filters.
 - Highlighted source view with navigation and node inspector.
 - README, project guides in English and Spanish (`docs/`), MIT license, CI.
+- Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
 ## Pending
 - Manual interface test on Windows.
 - Release binaries are unsigned.
+- AppImage tried only on Debian 13; other distributions are untested.
 
 ## Known limitations
 See the README. Additional implementation limits:

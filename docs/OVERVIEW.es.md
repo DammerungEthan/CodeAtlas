@@ -66,6 +66,9 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `.gitattributes` | Fuerza finales de línea iguales en Linux y Windows |
 | `.github/workflows/ci.yml` | Compila y prueba en Linux y Windows con GitHub Actions |
 | `.github/workflows/release.yml` | Al subir una etiqueta `v*`, genera los ejecutables y publica el release |
+| `packaging/linux/build-appimage.sh` | Empaqueta el ejecutable como AppImage |
+| `packaging/linux/codeatlas.desktop` | Entrada del menú de aplicaciones |
+| `packaging/linux/codeatlas.svg` | Icono |
 
 ### `src/`: arranque y estado
 
@@ -153,6 +156,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `OVERVIEW.md` | El mismo, en inglés |
 | `screenshot.png` | Captura usada en el README |
 | `releases/v0.1.0.md` | Notas de la versión 0.1.0 |
+| `releases/v0.1.1.md` | Notas de la versión 0.1.1 |
 
 ## Tecnologías
 

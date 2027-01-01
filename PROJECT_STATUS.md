@@ -1,9 +1,11 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.2.2.
+**Current phase:** Phase 7 (Release) complete. Version 0.3.0 (prepared, not published).
 
 ## Completed
 - File loading with native dialog and error messages.
+- C++ parsing: functions, methods, lambdas, namespaces, classes, overloads by argument count and limited data flow.
+- Settings window, saved to `codeatlas/settings.conf` in the system configuration folder.
 - JavaScript and Python parsing, function extraction, calls and limited data flow.
 - Tree-sitter extraction of functions, parameters, returns, source locations and syntax errors.
 - Scope-aware call resolution and limited data-flow analysis.
@@ -15,7 +17,8 @@
 - Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
 ## Pending
-- Manual interface test on Windows.
+- Push and tag 0.3.0.
+- Manual interface test on Windows, including where settings are saved.
 - Release binaries are unsigned.
 - AppImage tried only on Debian 13; other distributions are untested.
 
@@ -23,6 +26,7 @@
 - Drag and drop does not work on Wayland, and has not been tried by hand on X11 or Windows.
 See the README. Additional implementation limits:
 - Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
+- C++: headers and macros are not expanded; see the README for what is not resolved.
 - Columns are counted in bytes.
 - The 3D view takes about 23 ms per frame with 2000 functions.
 - At most 50 syntax errors and 32 origins per consumed value are reported.
@@ -35,6 +39,8 @@ See the README. Additional implementation limits:
 ## Verification (2027-01-01, Rust 1.101.0)
 - Linux (local): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`.
 - Manual (Linux, virtual display): 2D, 3D, function gallery and pages with `examples/library.js`; search, reload notice and F5; `tests/fixtures/example.py` in 2D, 3D and the gallery; 3D zoom with the buttons and the wheel.
+- Manual (0.3.0): `tests/fixtures/example.cpp` in 2D and 3D; settings window, saved values restored after a restart.
+- Analysis of the 802 system C++ headers in `/usr/include/c++` finished without failures.
 
 ## Next task
-Try the 3D and function views on real files and record what is hard to read.
+Try C++, the 3D and the function views on real files and record what is hard to read.

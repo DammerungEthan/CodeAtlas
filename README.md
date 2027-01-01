@@ -4,7 +4,7 @@
 
 # CodeAtlas
 
-**See how a JavaScript or Python file fits together.**
+**See how a JavaScript, Python or C++ file fits together.**
 
 A native desktop app, written in Rust, that turns source code into an interactive 2D or 3D map of functions, calls and data flow.
 
@@ -59,6 +59,7 @@ Open one to see what reaches it, where its results go, its parameters and return
 - **Find any node** by name (Ctrl+F) and **focus** on it and its neighbors (F).
 - **Stays current:** it notices when the file is saved and offers to reload it (F5).
 - **Syntax highlighting** with line navigation from the inspector.
+- **Settings:** interface size, the view and relationships a file opens with, the 3D grid and change notices.
 - **Honest results:** dashed lines mark whatever could not be fully established.
 - **Broken files welcome:** syntax errors are listed and the rest is still analyzed.
 
@@ -81,7 +82,7 @@ Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XD
 
 ## Quick start
 
-1. Click **Open file…** (or drag a file onto the window) and choose a `.js`, `.mjs`, `.cjs` or `.py` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
+1. Click **Open file…** (or drag a file onto the window) and choose a `.js`, `.mjs`, `.cjs`, `.py`, `.cpp`, `.cc`, `.cxx`, `.c++`, `.hpp`, `.hh`, `.hxx`, `.h++` or `.h` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
    Files with other extensions or no extension use the JavaScript parser.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
 3. Click a node to inspect it; double click it to open its page.
@@ -101,9 +102,9 @@ cargo run --release
 
 | Area | Supported |
 | --- | --- |
-| Functions | JavaScript declarations, expressions, arrows, class and object methods; Python functions, async functions, class methods and lambdas |
-| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable |
-| Returns | `return` expressions, JavaScript arrow bodies and Python lambda bodies, summarized as written |
+| Functions | JavaScript declarations, expressions, arrows, class and object methods; Python functions, async functions, class methods and lambdas; C++ functions, methods, constructors, operators, templates and lambdas |
+| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable; C++ namespaces, classes, members of variables with a written type, and overloads that differ in argument count |
+| Returns | `return` expressions, JavaScript arrow bodies and Python lambda bodies, and C++ `co_return`, summarized as written |
 | Data flow | Call results through variables and aliases, nested calls, `await`, conditional and logical expressions, parameters passed on |
 
 Every relationship carries a confidence level:
@@ -114,7 +115,9 @@ Every relationship carries a confidence level:
 
 ## Known limitations
 
-- One file at a time. Imports are not followed; JSX and TypeScript are not targets.
+- One file at a time. Imports and `#include` are not followed; JSX, TypeScript and C are not targets.
+- C++ is read without a compiler or preprocessor: macros appear as external calls, both sides of `#if` are read, and what a header declares (base classes, `virtual`, overloads) is unknown.
+- In C++, overloads with the same argument count are unresolved, and inherited methods, objects held in members, smart pointers, chains such as `a.b.f()`, implicit operator calls and construction without call syntax (`Type x(1);`, `new Type`) create no resolved call edges. Values written through reference parameters are not followed.
 - Python member calls are partial. Dynamic dispatch, inheritance, decorators and instance construction are not fully resolved. Comprehensions and advanced Python binding patterns have limited support.
 - JavaScript `new` expressions and callbacks passed as arguments create no call edges.
 - Calls on constructed instances, inherited methods and `super` are not resolved.
@@ -132,7 +135,7 @@ src/
   analyzer/   Tree-sitter parsing, functions, call resolution, data flow
   models/     Plain analysis results
   graph/      petgraph model, construction, layout and egui renderer
-  services/   File loading
+  services/   File loading and settings
   editor/     Highlighted source view
   ui/         Toolbar, panels, inspector and function views
   app.rs      Application state and navigation

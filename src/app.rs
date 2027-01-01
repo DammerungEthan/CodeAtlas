@@ -8,13 +8,16 @@ use std::{
 use codeatlas::{
     analyzer::{self, Analysis, Language, SourceLocation},
     graph::{self, CodeGraph, GraphView, NodeCategory, ViewPreset, petgraph::graph::NodeIndex},
-    services::file_loader::{self, Stamp},
+    services::{
+        file_loader::{self, Stamp},
+        settings::{Settings, StartView},
+    },
 };
 use eframe::egui;
 
 use crate::{
     editor::source_view::SourceView,
-    ui::{function_view, graph_panel, inspector, sidebar, theme, toolbar, zoom::Zoom},
+    ui::{function_view, graph_panel, inspector, settings, sidebar, theme, toolbar, zoom::Zoom},
 };
 
 /// How often the open file is checked for changes.
@@ -220,6 +223,20 @@ impl Document {
         }
     }
 
+    /// Starts a newly opened file the way the reader prefers.
+    fn prefer(&mut self, settings: &Settings) {
+        let filters = &mut self.view.filters;
+        filters.calls = settings.calls;
+        filters.data_flow = settings.data_flow;
+        filters.returns = settings.returns;
+        filters.external = settings.external;
+        self.set_mode(match settings.start_view {
+            StartView::Flat => ViewMode::Flat,
+            StartView::Space => ViewMode::Space,
+            StartView::Functions => ViewMode::Functions,
+        });
+    }
+
     fn set_mode(&mut self, mode: ViewMode) {
         self.mode = mode;
         self.view.three_d = mode == ViewMode::Space;
@@ -238,17 +255,40 @@ impl Document {
 pub struct CodeAtlasApp {
     document: Option<Document>,
     error: Option<String>,
+    settings: Settings,
+    /// Absent in tests and when the system has no place for preferences.
+    settings_path: Option<PathBuf>,
+    settings_open: bool,
 }
 
 impl CodeAtlasApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
-        Self::default()
+        let settings_path = Settings::path();
+        let settings = settings_path
+            .as_deref()
+            .map_or_else(Settings::default, Settings::load);
+        cc.egui_ctx.set_zoom_factor(settings.interface_scale);
+        Self {
+            settings,
+            settings_path,
+            ..Self::default()
+        }
     }
 
     fn pick_file(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("JavaScript and Python", &["js", "mjs", "cjs", "py"])
+            .add_filter(
+                "Source code",
+                &[
+                    "js", "mjs", "cjs", "py", "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++",
+                    "h",
+                ],
+            )
+            .add_filter(
+                "C++",
+                &["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "h"],
+            )
             .add_filter("Python", &["py"])
             .add_filter("JavaScript", &["js", "mjs", "cjs"])
             .add_filter("All files", &["*"])
@@ -262,6 +302,7 @@ impl CodeAtlasApp {
     fn open(&mut self, path: PathBuf) {
         match Document::open(path) {
             Ok(mut document) => {
+                document.prefer(&self.settings);
                 // Panel sizes are the reader's choice, whatever the file.
                 if let Some(old) = &self.document {
                     document.zoom = old.zoom;
@@ -296,6 +337,9 @@ impl CodeAtlasApp {
         let Some(document) = &mut self.document else {
             return false;
         };
+        if !self.settings.watch_file {
+            return false;
+        }
         if document.checked.elapsed() >= WATCH_INTERVAL {
             document.checked = Instant::now();
             document.check_file();
@@ -349,6 +393,14 @@ impl eframe::App for CodeAtlasApp {
             })
             .inner;
 
+        if toolbar.settings_requested {
+            self.settings_open = !self.settings_open;
+        }
+        self.show_settings(ui.ctx());
+        if let Some(document) = &mut self.document {
+            document.view.floor = self.settings.floor;
+        }
+
         let reload_offered = self.watch_file(ui);
         let (reload_key, key_action) = self.shortcuts(ui.ctx());
 
@@ -379,6 +431,25 @@ impl eframe::App for CodeAtlasApp {
 }
 
 impl CodeAtlasApp {
+    fn show_settings(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let scale = self.settings.interface_scale;
+        if !settings::show(ctx, &mut self.settings_open, &mut self.settings) {
+            return;
+        }
+        if self.settings.interface_scale != scale {
+            ctx.set_zoom_factor(self.settings.interface_scale);
+        }
+        if let Some(path) = &self.settings_path
+            && let Err(error) = self.settings.save(path)
+        {
+            self.error = Some(format!("The settings could not be saved: {error}"));
+        }
+        ctx.request_repaint();
+    }
+
     /// Opens a file dragged onto the window.
     fn accept_drop(&mut self, ui: &egui::Ui) {
         let (hovering, dropped) = ui.ctx().input(|i| {

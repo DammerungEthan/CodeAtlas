@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=CodeAtlas
-Comment=Visualize the structure of JavaScript source code
-Comment[es]=Visualiza la estructura de código JavaScript
+Comment=Visualize the structure of source code
+Comment[es]=Visualiza la estructura del código fuente
 Exec=codeatlas
 Icon=codeatlas
 Terminal=false

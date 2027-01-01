@@ -4,7 +4,7 @@ use std::fmt;
 
 use tree_sitter::{Node, Parser};
 
-use super::{SourceLocation, calls, functions, python};
+use super::{SourceLocation, calls, cpp, functions, python};
 use crate::models::{CallSite, Flow, FunctionInfo};
 
 /// Upper bound on reported syntax errors, to keep broken files readable.
@@ -15,13 +15,16 @@ const MAX_SYNTAX_ISSUES: usize = 50;
 pub enum Language {
     JavaScript,
     Python,
+    Cpp,
 }
 
 impl Language {
-    /// Detects Python by extension. Other files retain the JavaScript default.
+    /// Detects Python and C++ by extension. Other files are read as JavaScript.
     pub fn from_path(path: &std::path::Path) -> Self {
-        match path.extension().and_then(|extension| extension.to_str()) {
-            Some(extension) if extension.eq_ignore_ascii_case("py") => Self::Python,
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        match extension.map(str::to_ascii_lowercase).as_deref() {
+            Some("py") => Self::Python,
+            Some("cpp" | "cc" | "cxx" | "c++" | "hpp" | "hh" | "hxx" | "h++" | "h") => Self::Cpp,
             _ => Self::JavaScript,
         }
     }
@@ -30,6 +33,7 @@ impl Language {
         match self {
             Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             Self::Python => tree_sitter_python::LANGUAGE.into(),
+            Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         }
     }
 }
@@ -107,6 +111,7 @@ pub fn analyze_with_language(source: &str, language: Language) -> Result<Analysi
         let function = match language {
             Language::JavaScript => functions::extract(node, source, id),
             Language::Python => python::extract(node, source, id),
+            Language::Cpp => cpp::extract(node, source, id),
         };
         if let Some(mut function) = function {
             function.partial = partial;

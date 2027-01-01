@@ -372,7 +372,9 @@ impl GraphView {
     fn paint_space(&self, ui: &egui::Ui, graph: &CodeGraph, rect: Rect, focus: Option<NodeIndex>) {
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
-        self.paint_floor(&painter, rect, Color32::from_white_alpha(12));
+        if self.floor {
+            self.paint_floor(&painter, rect, Color32::from_white_alpha(12));
+        }
 
         let crowded = self.links.len() > CROWDED;
         let related = self.related_to(graph, focus);

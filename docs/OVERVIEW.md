@@ -4,14 +4,14 @@
 
 ## What it is
 
-CodeAtlas is a desktop application written in Rust that helps you understand a JavaScript or Python file. It reads the file and draws a graph: each function is a node, and the lines show who calls whom, which values move between functions and what each one returns.
+CodeAtlas is a desktop application written in Rust that helps you understand a JavaScript, Python or C++ file. It reads the file and draws a graph: each function is a node, and the lines show who calls whom, which values move between functions and what each one returns.
 
 The analysis is **static**: the code is read, never executed.
 
 ## How it works
 
 ```text
-.js or .py file
+.js, .py or .cpp file
    │  services/file_loader   reads the text
    ▼
 analyzer/                    builds the syntax tree and extracts
@@ -89,6 +89,8 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `calls.rs` | Tracks scopes and decides which function each call refers to |
 | `python.rs` | Python functions and parameters |
 | `calls/python.rs` | Python scopes and calls |
+| `cpp.rs` | C++ functions, declarators and parameters |
+| `calls/cpp.rs` | C++ scopes, declarations and calls |
 | `data_flow.rs` | Follows values through variables and parameters; summarizes `return` |
 | `source_location.rs` | Line and column of an element |
 
@@ -119,6 +121,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | --- | --- |
 | `mod.rs` | Declares the services |
 | `file_loader.rs` | Reads the file and explains failures (missing, not UTF-8, etc.) |
+| `settings.rs` | Saves and reads the settings |
 
 ### `src/editor/`: source view
 
@@ -140,12 +143,15 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `inspector.rs` | Bottom panel with details of the selected node |
 | `function_view.rs` | List, gallery and page of each function |
 | `theme.rs` | Dark theme |
+| `settings.rs` | Settings window |
 
 ### `tests/`
 
 | File | Purpose |
 | --- | --- |
 | `python_tests.rs` | Python analysis |
+| `cpp_tests.rs` | C++ analysis |
+| `fixtures/example.cpp` | C++ example |
 | `parser_tests.rs` | Functions, parameters, locations and file loading |
 | `graph_tests.rs` | Calls, scoping and graph layout |
 | `data_flow_tests.rs` | Data flow and returns |
@@ -177,13 +183,14 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `releases/v0.2.0.md` | Release notes for 0.2.0 |
 | `releases/v0.2.1.md` | Release notes for 0.2.1 |
 | `releases/v0.2.2.md` | Release notes for 0.2.2 |
+| `releases/v0.3.0.md` | Release notes for 0.3.0 |
 
 ## Technologies
 
 | Library | Used for |
 | --- | --- |
 | `eframe` / `egui` | Window and interface |
-| `tree-sitter`, `tree-sitter-javascript` and `tree-sitter-python` | Syntax parsing |
+| `tree-sitter` and its JavaScript, Python and C++ grammars | Syntax parsing |
 | `petgraph` | Graph structure |
 | `syntect` | Syntax highlighting |
 | `rfd` | Open file dialog |

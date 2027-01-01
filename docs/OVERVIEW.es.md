@@ -4,14 +4,14 @@
 
 ## Qué es
 
-CodeAtlas es una aplicación de escritorio escrita en Rust que ayuda a entender un archivo JavaScript o Python. Lo lee y dibuja un grafo: cada función es un nodo, y las líneas muestran quién llama a quién, qué valores pasan de una función a otra y qué devuelve cada una.
+CodeAtlas es una aplicación de escritorio escrita en Rust que ayuda a entender un archivo JavaScript, Python o C++. Lo lee y dibuja un grafo: cada función es un nodo, y las líneas muestran quién llama a quién, qué valores pasan de una función a otra y qué devuelve cada una.
 
 El análisis es **estático**: se lee el código, pero nunca se ejecuta.
 
 ## Cómo funciona
 
 ```text
-archivo .js o .py
+archivo .js, .py o .cpp
    │  services/file_loader   lee el texto
    ▼
 analyzer/                    construye el árbol sintáctico y extrae
@@ -89,6 +89,8 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `calls.rs` | Lleva la cuenta de los ámbitos y decide a qué función apunta cada llamada |
 | `python.rs` | Funciones y parámetros de Python |
 | `calls/python.rs` | Ámbitos y llamadas de Python |
+| `cpp.rs` | Funciones, declaradores y parámetros de C++ |
+| `calls/cpp.rs` | Ámbitos, declaraciones y llamadas de C++ |
 | `data_flow.rs` | Sigue valores por variables y parámetros; resume los `return` |
 | `source_location.rs` | Posición (línea y columna) de un elemento |
 
@@ -119,6 +121,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | --- | --- |
 | `mod.rs` | Declara los servicios |
 | `file_loader.rs` | Lee el archivo y explica los errores (no existe, no es UTF-8, etc.) |
+| `settings.rs` | Guarda y lee los ajustes |
 
 ### `src/editor/`: vista del código
 
@@ -140,12 +143,15 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `inspector.rs` | Panel inferior con los detalles del nodo seleccionado |
 | `function_view.rs` | Lista, galería y página de cada función |
 | `theme.rs` | Tema oscuro |
+| `settings.rs` | Ventana de ajustes |
 
 ### `tests/`: pruebas
 
 | Archivo | Función |
 | --- | --- |
 | `python_tests.rs` | Análisis de Python |
+| `cpp_tests.rs` | Análisis de C++ |
+| `fixtures/example.cpp` | Ejemplo de C++ |
 | `parser_tests.rs` | Funciones, parámetros, posiciones y carga de archivos |
 | `graph_tests.rs` | Llamadas, ámbitos y disposición del grafo |
 | `data_flow_tests.rs` | Flujo de datos y retornos |
@@ -177,13 +183,14 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `releases/v0.2.0.md` | Notas de la versión 0.2.0 |
 | `releases/v0.2.1.md` | Notas de la versión 0.2.1 |
 | `releases/v0.2.2.md` | Notas de la versión 0.2.2 |
+| `releases/v0.3.0.md` | Notas de la versión 0.3.0 |
 
 ## Tecnologías
 
 | Biblioteca | Para qué |
 | --- | --- |
 | `eframe` / `egui` | Ventana e interfaz |
-| `tree-sitter`, `tree-sitter-javascript` y `tree-sitter-python` | Analizar la sintaxis |
+| `tree-sitter` y sus gramáticas de JavaScript, Python y C++ | Analizar la sintaxis |
 | `petgraph` | Estructura del grafo |
 | `syntect` | Resaltado de sintaxis |
 | `rfd` | Diálogo para abrir archivos |

@@ -9,6 +9,7 @@ use crate::app::{Action, Document, ViewMode, find_id};
 pub struct ToolbarResponse {
     pub open_requested: bool,
     pub reload_requested: bool,
+    pub settings_requested: bool,
     pub action: Option<Action>,
 }
 
@@ -22,6 +23,7 @@ pub fn show(
         ui.strong("CodeAtlas");
         ui.separator();
         response.open_requested = ui.button("Open file…").clicked();
+        response.settings_requested = ui.button("Settings").clicked();
         if let Some(document) = document {
             response.reload_requested = ui
                 .button("Reload")

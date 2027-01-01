@@ -19,6 +19,7 @@ use crate::models::{
 /// Index of the program scope.
 const ROOT: usize = 0;
 
+mod cpp;
 mod python;
 
 #[derive(Clone, Copy)]
@@ -77,11 +78,12 @@ enum Callee {
     /// A dotted path that is never resolved, such as `a.b.c`.
     Path(String),
     Dynamic,
+    Cpp(cpp::CppCall),
 }
 
 pub(super) struct Collector<'s> {
     source: &'s str,
-    language: Language,
+    pub(super) language: Language,
     pub(super) scopes: Vec<Scope>,
     /// Python scopes become active at the body, after default values and bases.
     python_bodies: HashMap<usize, usize>,
@@ -92,6 +94,7 @@ pub(super) struct Collector<'s> {
     python_wildcards: HashMap<usize, Vec<usize>>,
     /// Parent label information for the iterative Python walk.
     python_parents: Vec<(usize, Option<usize>, bool)>,
+    cpp: cpp::Symbols,
     /// Open scopes as `(syntax depth, scope index)`.
     open: Vec<(usize, usize)>,
     /// `(scope, name, assigned function)` for every reassignment.
@@ -131,6 +134,7 @@ impl<'s> Collector<'s> {
             python_definitions: HashMap::new(),
             python_wildcards: HashMap::new(),
             python_parents: Vec::new(),
+            cpp: cpp::Symbols::default(),
             open: Vec::new(),
             assignments: Vec::new(),
             members: HashMap::new(),
@@ -156,6 +160,10 @@ impl<'s> Collector<'s> {
         }
         if self.language == Language::Python {
             self.enter_python(node, depth, function);
+            return;
+        }
+        if self.language == Language::Cpp {
+            self.enter_cpp(node, depth, function);
             return;
         }
         let scope = self.current();
@@ -284,6 +292,7 @@ impl<'s> Collector<'s> {
         {
             self.python_parents.pop();
         }
+        self.leave_cpp(depth);
         if self.open.last().is_some_and(|&(open, _)| open == depth) {
             self.open.pop();
         }
@@ -624,6 +633,7 @@ impl<'s> Collector<'s> {
 
     /// Fills in the return and parameter details of each function.
     fn describe(&self, functions: &mut [FunctionInfo]) {
+        self.name_cpp(functions);
         for (id, info) in &self.returns {
             functions[*id].returns.push(info.clone());
         }
@@ -761,6 +771,7 @@ impl<'s> Collector<'s> {
             }
             Callee::Path(path) => external(path.clone()),
             Callee::Dynamic => unknown(None),
+            Callee::Cpp(cpp) => self.resolve_cpp(call.scope, cpp, writes),
         }
     }
 }

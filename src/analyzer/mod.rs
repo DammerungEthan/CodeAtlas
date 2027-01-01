@@ -1,6 +1,7 @@
-//! Static analysis of JavaScript and Python source. Analyzed code is never executed.
+//! Static analysis of JavaScript, Python and C++ source. Analyzed code is never executed.
 
 mod calls;
+mod cpp;
 mod data_flow;
 mod functions;
 mod parser;

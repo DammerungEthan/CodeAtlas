@@ -3,6 +3,7 @@
 pub mod function_view;
 pub mod graph_panel;
 pub mod inspector;
+pub mod settings;
 pub mod sidebar;
 pub mod theme;
 pub mod toolbar;

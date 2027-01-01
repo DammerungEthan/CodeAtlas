@@ -8,7 +8,7 @@ use crate::app::{Action, Document};
 pub fn show(ui: &mut egui::Ui, document: Option<&mut Document>) -> Option<Action> {
     let Some(document) = document else {
         ui.centered_and_justified(|ui| {
-            ui.weak("Open or drop a JavaScript or Python file to analyze it.")
+            ui.weak("Open or drop a JavaScript, Python or C++ file to analyze it.")
         });
         return None;
     };

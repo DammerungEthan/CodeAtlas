@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use super::{
-    SourceLocation,
+    Language, SourceLocation,
     calls::{Binding, Collector, unparenthesized},
 };
 use crate::models::{CallSite, CallTarget, Confidence, Flow, FlowKind, ReturnInfo, ReturnKind};
@@ -71,11 +71,18 @@ impl Collector<'_> {
                     name: self.text(node),
                     position: node.start_byte(),
                 },
-                "await_expression" | "await" => {
+                "await_expression" | "await" | "co_await_expression" => {
                     pending.extend(node.named_child(0).map(|inner| (inner, certain)));
                     continue;
                 }
                 "ternary_expression" => {
+                    for field in ["alternative", "consequence"] {
+                        pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
+                    }
+                    continue;
+                }
+                // C++ writes `?:` with the node name Python uses for `if else`.
+                "conditional_expression" if self.language == Language::Cpp => {
                     for field in ["alternative", "consequence"] {
                         pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
                     }
@@ -92,7 +99,7 @@ impl Collector<'_> {
                     }
                     continue;
                 }
-                "binary_expression" if is_logical(node) => {
+                "binary_expression" if self.language != Language::Cpp && is_logical(node) => {
                     for field in ["right", "left"] {
                         pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
                     }
@@ -297,12 +304,27 @@ fn is_logical(node: Node<'_>) -> bool {
 
 fn return_kind(value: Node<'_>) -> ReturnKind {
     match value.kind() {
-        "number" | "integer" | "float" | "string" | "true" | "false" | "null" | "none"
-        | "undefined" | "regex" => ReturnKind::Literal,
+        "number"
+        | "integer"
+        | "float"
+        | "string"
+        | "true"
+        | "false"
+        | "null"
+        | "none"
+        | "undefined"
+        | "regex"
+        | "number_literal"
+        | "string_literal"
+        | "char_literal"
+        | "raw_string_literal"
+        | "concatenated_string" => ReturnKind::Literal,
         "identifier" => ReturnKind::Identifier,
         "binary_expression" | "binary_operator" | "boolean_operator" => ReturnKind::Binary,
         "call_expression" | "call" => ReturnKind::Call,
-        "await_expression" | "await" => value.named_child(0).map_or(ReturnKind::Other, return_kind),
+        "await_expression" | "await" | "co_await_expression" => {
+            value.named_child(0).map_or(ReturnKind::Other, return_kind)
+        }
         "ternary_expression" | "conditional_expression" => ReturnKind::Conditional,
         _ => ReturnKind::Other,
     }

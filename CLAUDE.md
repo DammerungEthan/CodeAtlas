@@ -3,10 +3,10 @@
 ## PROJECT IDENTITY
 
 **Name:** CodeAtlas  
-**Version:** 0.2.2  
+**Version:** 0.3.0  
 **Type:** Native desktop source code visualization application  
 **Primary language:** Rust  
-**Analyzed languages:** JavaScript (first supported); more languages are planned  
+**Analyzed languages:** JavaScript (first supported), Python and C++; more languages are planned  
 **GUI:** egui + eframe  
 **Platforms:** Linux and Windows  
 **License:** MIT

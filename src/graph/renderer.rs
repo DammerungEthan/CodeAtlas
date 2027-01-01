@@ -102,6 +102,8 @@ pub struct GraphView {
     focus_requested: bool,
     /// Draw the graph in perspective.
     pub three_d: bool,
+    /// Draw the grid under the 3D graph.
+    pub floor: bool,
     pub selected: Option<NodeIndex>,
     pub filters: Filters,
 }
@@ -135,6 +137,7 @@ impl GraphView {
             fit3_requested: true,
             focus_requested: false,
             three_d: false,
+            floor: true,
             selected: None,
             filters: Filters::default(),
         }

@@ -16,6 +16,7 @@ pub fn highlight(source: &str, language: Language) -> Vec<LayoutJob> {
         .find_syntax_by_extension(match language {
             Language::JavaScript => "js",
             Language::Python => "py",
+            Language::Cpp => "cpp",
         })
         .zip(themes.themes.get("base16-ocean.dark"))
         .filter(|_| source.len() <= MAX_HIGHLIGHTED_BYTES)

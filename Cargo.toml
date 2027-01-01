@@ -1,6 +1,6 @@
 [package]
 name = "codeatlas"
-version = "0.2.2"
+version = "0.3.0"
 license = "MIT"
 edition = "2024"
 
@@ -10,5 +10,6 @@ petgraph = "0.8.3"
 rfd = "0.18.0"
 syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 tree-sitter = "0.27.3"
+tree-sitter-cpp = "0.23.4"
 tree-sitter-javascript = "0.25.0"
 tree-sitter-python = "0.25.0"

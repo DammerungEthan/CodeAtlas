@@ -8,8 +8,9 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use super::{
-    Language, SourceLocation,
+    SourceLocation,
     data_flow::{Sink, ValueWrite},
+    frontend::{Frontend, Redirect, Writes},
     functions,
 };
 use crate::models::{
@@ -20,13 +21,12 @@ use crate::models::{
 const ROOT: usize = 0;
 
 mod cpp;
+mod javascript;
 mod python;
 
-#[derive(Clone, Copy)]
-enum PythonRedirect {
-    Global,
-    Nonlocal,
-}
+pub(super) use cpp::Cpp;
+pub(super) use javascript::JavaScript;
+pub(super) use python::Python;
 
 #[derive(Clone, Copy)]
 pub(super) enum Binding {
@@ -83,20 +83,10 @@ enum Callee {
 
 pub(super) struct Collector<'s> {
     source: &'s str,
-    pub(super) language: Language,
+    pub(super) frontend: &'static dyn Frontend,
     pub(super) scopes: Vec<Scope>,
-    /// Python scopes become active at the body, after default values and bases.
-    python_bodies: HashMap<usize, usize>,
-    python_classes: HashSet<usize>,
-    python_functions: HashSet<usize>,
-    python_redirects: HashMap<usize, HashMap<String, PythonRedirect>>,
-    python_definitions: HashMap<(usize, String), usize>,
-    python_wildcards: HashMap<usize, Vec<usize>>,
-    /// Parent label information for the iterative Python walk.
-    python_parents: Vec<(usize, Option<usize>, bool)>,
+    python: python::State,
     cpp: cpp::Symbols,
-    /// Macro nodes of the file and the ids of their functions.
-    macro_ids: HashMap<usize, usize>,
     /// Open scopes as `(syntax depth, scope index)`.
     open: Vec<(usize, usize)>,
     /// `(scope, name, assigned function)` for every reassignment.
@@ -118,10 +108,10 @@ pub(super) struct Collector<'s> {
 }
 
 impl<'s> Collector<'s> {
-    pub(super) fn new(source: &'s str, language: Language) -> Self {
+    pub(super) fn new(source: &'s str, frontend: &'static dyn Frontend) -> Self {
         Self {
             source,
-            language,
+            frontend,
             scopes: vec![Scope {
                 parent: None,
                 var_scope: ROOT,
@@ -129,15 +119,8 @@ impl<'s> Collector<'s> {
                 function: None,
                 this: None,
             }],
-            python_bodies: HashMap::new(),
-            python_classes: HashSet::new(),
-            python_functions: HashSet::new(),
-            python_redirects: HashMap::new(),
-            python_definitions: HashMap::new(),
-            python_wildcards: HashMap::new(),
-            python_parents: Vec::new(),
+            python: python::State::default(),
             cpp: cpp::Symbols::default(),
-            macro_ids: HashMap::new(),
             open: Vec::new(),
             assignments: Vec::new(),
             members: HashMap::new(),
@@ -169,148 +152,12 @@ impl<'s> Collector<'s> {
         if !node.is_named() {
             return;
         }
-        if self.language == Language::Python {
-            self.enter_python(node, depth, function);
-            return;
-        }
-        if self.language == Language::Cpp {
-            if let Some(id) = function
-                && node.kind() == "preproc_function_def"
-            {
-                self.macro_ids.insert(node.id(), id);
-                self.enter_cpp(node, depth, None);
-                return;
-            }
-            self.enter_cpp(node, depth, function);
-            return;
-        }
-        let scope = self.current();
-        if let Some(id) = function {
-            self.enter_function(node, depth, id);
-            return;
-        }
-        match node.kind() {
-            "identifier" | "shorthand_property_identifier"
-                if !self.written_nodes.contains(&node.id()) =>
-            {
-                let line = node.start_position().row + 1;
-                self.reads.push((scope, self.text(node), line));
-            }
-            "return_statement" => {
-                let mut cursor = node.walk();
-                let value = node
-                    .named_children(&mut cursor)
-                    .find(|child| child.kind() != "comment");
-                if let (Some(function), Some(value)) = (self.scopes[scope].function, value) {
-                    self.add_return(function, value, scope);
-                }
-            }
-            "statement_block" | "for_statement" | "switch_body" => {
-                self.push_scope(depth, None);
-            }
-            "for_in_statement" => {
-                let inner = self.push_scope(depth, None);
-                if let Some(left) = node.child_by_field_name("left") {
-                    match node.child_by_field_name("kind") {
-                        Some(kind) if kind.kind() == "var" => {
-                            self.declare_pattern(self.scopes[inner].var_scope, left, Binding::Value)
-                        }
-                        Some(_) => self.declare_pattern(inner, left, Binding::Value),
-                        None => self.reassign_pattern(inner, left),
-                    }
-                }
-            }
-            "catch_clause" => {
-                let inner = self.push_scope(depth, None);
-                if let Some(parameter) = node.child_by_field_name("parameter") {
-                    self.declare_pattern(inner, parameter, Binding::Value);
-                }
-            }
-            "variable_declarator" => self.declarator(node, scope),
-            "class_declaration" => {
-                if let Some(name) = node.child_by_field_name("name") {
-                    self.declare(scope, self.text(name), Binding::Class(node.id()));
-                }
-            }
-            "import_specifier" => {
-                let name = node
-                    .child_by_field_name("alias")
-                    .or_else(|| node.child_by_field_name("name"));
-                if let Some(name) = name {
-                    self.declare(ROOT, self.text(name), Binding::Import);
-                }
-            }
-            "import_clause" | "namespace_import" => {
-                let mut cursor = node.walk();
-                for child in node.named_children(&mut cursor) {
-                    if child.kind() == "identifier" {
-                        self.declare(ROOT, self.text(child), Binding::Import);
-                    }
-                }
-            }
-            "assignment_expression" | "augmented_assignment_expression" => {
-                let assigns_function = node
-                    .child_by_field_name("right")
-                    .is_some_and(|right| is_function(unparenthesized(right)));
-                // Functions record their own assignment with their id.
-                if let Some(left) = node.child_by_field_name("left")
-                    && !(assigns_function && node.kind() == "assignment_expression")
-                {
-                    self.reassign_pattern(scope, left);
-                }
-                if node.kind() == "assignment_expression"
-                    && let Some(left) = node.child_by_field_name("left")
-                    && let Some(right) = node.child_by_field_name("right")
-                {
-                    self.value_write(scope, scope, left, right, false);
-                }
-            }
-            "update_expression" => {
-                if let Some(argument) = node.child_by_field_name("argument") {
-                    self.reassign_pattern(scope, argument);
-                }
-            }
-            "call_expression" => {
-                if let Some(callee) = node.child_by_field_name("function") {
-                    let callee = unparenthesized(callee);
-                    // An immediately invoked function is visited after its call.
-                    let immediate = is_function(callee).then(|| callee.id());
-                    let call = PendingCall {
-                        scope,
-                        position: node.start_byte(),
-                        callee: self.callee(callee),
-                        location: SourceLocation::of(node),
-                    };
-                    self.call_nodes.insert(node.id(), self.calls.len());
-                    self.calls.push((call, immediate));
-                }
-                if let Some(arguments) = node.child_by_field_name("arguments") {
-                    let mut cursor = arguments.walk();
-                    for argument in arguments.named_children(&mut cursor) {
-                        let sources = self.sources(argument, scope);
-                        if !sources.is_empty() {
-                            self.sinks.push(Sink {
-                                sources,
-                                consumer: Some(node.id()),
-                            });
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
+        self.frontend.enter(self, node, depth, function);
     }
 
     /// Closes the scope opened by the node at `depth`, if any.
     pub(super) fn leave(&mut self, depth: usize) {
-        if self
-            .python_parents
-            .last()
-            .is_some_and(|(d, _, _)| *d == depth)
-        {
-            self.python_parents.pop();
-        }
-        self.leave_cpp(depth);
+        self.frontend.leave(self, depth);
         if self.open.last().is_some_and(|&(open, _)| open == depth) {
             self.open.pop();
         }
@@ -336,144 +183,11 @@ impl<'s> Collector<'s> {
         index
     }
 
-    fn enter_function(&mut self, node: Node<'_>, depth: usize, id: usize) {
-        let outer = self.current();
-        self.function_nodes.insert(node.id(), id);
-        let this = self.bind_function(node, outer, id);
-        let inner = self.push_scope(depth, Some((id, this)));
-
-        if matches!(node.kind(), "function_expression" | "generator_function")
-            && let Some(name) = node.child_by_field_name("name")
-        {
-            self.declare(inner, self.text(name), Binding::Function(id));
-        }
-        if let Some(body) = node.child_by_field_name("body")
-            && body.kind() != "statement_block"
-        {
-            self.add_return(id, body, inner);
-        }
-        if let Some(single) = node.child_by_field_name("parameter") {
-            self.declare_pattern(inner, single, Binding::Parameter(id));
-        }
-        if let Some(list) = node.child_by_field_name("parameters") {
-            let mut cursor = list.walk();
-            for parameter in list.named_children(&mut cursor) {
-                self.declare_pattern(inner, parameter, Binding::Parameter(id));
-            }
-        }
-    }
-
-    /// Records the names under which a function can be called from `outer`.
-    /// Returns what `this` means inside it.
-    fn bind_function(&mut self, node: Node<'_>, outer: usize, id: usize) -> This {
-        let inherited = if node.kind() == "arrow_function" {
-            self.scopes[outer].this
-        } else {
-            None
-        };
-        match node.kind() {
-            "function_declaration" | "generator_function_declaration" => {
-                if let Some(name) = node.child_by_field_name("name") {
-                    self.declare(outer, self.text(name), Binding::Function(id));
-                }
-                return None;
-            }
-            "method_definition" => {
-                let parent = node.parent()?;
-                let container = match parent.kind() {
-                    "class_body" => parent.parent().unwrap_or(parent),
-                    _ => parent,
-                };
-                let is_static = has_token(node, "static");
-                // Accessors are read as properties, never called by name.
-                if !has_token(node, "get")
-                    && !has_token(node, "set")
-                    && let Some(name) = node.child_by_field_name("name")
-                {
-                    self.add_member(container.id(), self.text(name), is_static, id);
-                }
-                return Some((container.id(), is_static));
-            }
-            _ => {}
-        }
-        let Some((parent, value)) = functions::owner(node) else {
-            return inherited;
-        };
-        let is_value = |field| parent.child_by_field_name(field) == Some(value);
-        match parent.kind() {
-            "variable_declarator" if is_value("value") => {
-                if let Some(name) = parent.child_by_field_name("name")
-                    && name.kind() == "identifier"
-                {
-                    let scope = self.declaration_scope(parent, outer);
-                    self.declare(scope, self.text(name), Binding::Function(id));
-                }
-            }
-            "assignment_expression" if is_value("right") => {
-                if let Some(left) = parent.child_by_field_name("left")
-                    && left.kind() == "identifier"
-                {
-                    self.written_nodes.insert(left.id());
-                    self.assignments.push((outer, self.text(left), Some(id)));
-                }
-            }
-            "pair" if is_value("value") => {
-                if let Some(object) = parent.parent()
-                    && let Some(key) = parent.child_by_field_name("key")
-                {
-                    self.add_member(object.id(), self.text(key), false, id);
-                    if node.kind() != "arrow_function" {
-                        return Some((object.id(), false));
-                    }
-                }
-            }
-            "field_definition" if is_value("value") => {
-                if let Some(class) = parent.parent().and_then(|body| body.parent())
-                    && let Some(property) = parent.child_by_field_name("property")
-                {
-                    let is_static = has_token(parent, "static");
-                    self.add_member(class.id(), self.text(property), is_static, id);
-                    return Some((class.id(), is_static));
-                }
-            }
-            _ => {}
-        }
-        inherited
-    }
-
     fn add_member(&mut self, container: usize, name: String, is_static: bool, id: usize) {
         self.members
             .entry((container, name, is_static))
             .and_modify(|existing| *existing = None)
             .or_insert(Some(id));
-    }
-
-    fn declaration_scope(&self, declarator: Node<'_>, current: usize) -> usize {
-        match declarator.parent() {
-            Some(parent) if parent.kind() == "variable_declaration" => {
-                self.scopes[current].var_scope
-            }
-            _ => current,
-        }
-    }
-
-    fn declarator(&mut self, node: Node<'_>, current: usize) {
-        let Some(name) = node.child_by_field_name("name") else {
-            return;
-        };
-        let scope = self.declaration_scope(node, current);
-        if let Some(value) = node.child_by_field_name("value") {
-            self.value_write(scope, current, name, value, true);
-        }
-        let binding = match node.child_by_field_name("value").map(unparenthesized) {
-            None => Binding::Empty,
-            // Bound when the function itself is visited.
-            Some(value) if is_function(value) && name.kind() == "identifier" => return,
-            Some(value) if value.kind() == "object" => Binding::Object(value.id()),
-            Some(value) if value.kind() == "class" => Binding::Class(value.id()),
-            Some(_) => Binding::Value,
-        };
-        self.declare_pattern(scope, name, binding);
     }
 
     fn declare(&mut self, scope: usize, name: String, binding: Binding) {
@@ -531,30 +245,6 @@ impl<'s> Collector<'s> {
         }
     }
 
-    fn callee(&self, node: Node<'_>) -> Callee {
-        match node.kind() {
-            "identifier" => Callee::Name(self.text(node)),
-            "member_expression" => {
-                let (Some(object), Some(property)) = (
-                    node.child_by_field_name("object"),
-                    node.child_by_field_name("property"),
-                ) else {
-                    return Callee::Dynamic;
-                };
-                match object.kind() {
-                    "identifier" => Callee::Member {
-                        object: self.text(object),
-                        property: self.text(property),
-                    },
-                    "this" => Callee::ThisMember(self.text(property)),
-                    _ if is_path(object) => Callee::Path(self.text(node)),
-                    _ => Callee::Dynamic,
-                }
-            }
-            _ => Callee::Dynamic,
-        }
-    }
-
     pub(super) fn text(&self, node: Node<'_>) -> String {
         functions::text(node, self.source)
     }
@@ -562,48 +252,19 @@ impl<'s> Collector<'s> {
     /// Scope that declares `name` as seen from `scope`.
     pub(super) fn lookup(&self, mut scope: usize, name: &str) -> Option<(usize, Binding)> {
         loop {
-            if let Some(redirect) = self
-                .python_redirects
-                .get(&scope)
-                .and_then(|names| names.get(name))
-            {
-                scope = match redirect {
-                    PythonRedirect::Global if scope != ROOT => ROOT,
-                    PythonRedirect::Global => return None,
-                    PythonRedirect::Nonlocal => self.python_nonlocal_scope(scope, name)?,
-                };
-                continue;
+            match self.frontend.redirect(self, scope, name) {
+                Some(Redirect::To(other)) => {
+                    scope = other;
+                    continue;
+                }
+                Some(Redirect::Nowhere) => return None,
+                None => {}
             }
             if let Some(&binding) = self.scopes[scope].bindings.get(name) {
                 return Some((scope, binding));
             }
             scope = self.scopes[scope].parent?;
         }
-    }
-
-    /// Find the nearest enclosing function that actually binds a nonlocal name.
-    fn python_nonlocal_scope(&self, scope: usize, name: &str) -> Option<usize> {
-        let mut parent = self.scopes[scope].parent;
-        while let Some(index) = parent {
-            let redirected = self
-                .python_redirects
-                .get(&index)
-                .is_some_and(|names| names.contains_key(name));
-            if self.python_functions.contains(&index)
-                && !redirected
-                && self.scopes[index].bindings.contains_key(name)
-            {
-                return Some(index);
-            }
-            parent = self.scopes[index].parent;
-        }
-        None
-    }
-
-    fn python_redirected(&self, scope: usize, name: &str) -> bool {
-        self.python_redirects
-            .get(&scope)
-            .is_some_and(|names| names.contains_key(name))
     }
 
     /// A syntax error anywhere may hide a declaration that would change what a
@@ -651,7 +312,7 @@ impl<'s> Collector<'s> {
 
     /// Fills in the return and parameter details of each function.
     fn describe(&self, functions: &mut [FunctionInfo]) {
-        self.name_cpp(functions);
+        self.frontend.describe(self, functions);
         for (id, info) in &self.returns {
             functions[*id].returns.push(info.clone());
         }
@@ -689,11 +350,7 @@ impl<'s> Collector<'s> {
         }
     }
 
-    fn resolve(
-        &self,
-        call: &PendingCall,
-        writes: &HashMap<(Option<usize>, &str), Vec<Option<usize>>>,
-    ) -> (CallTarget, Confidence) {
+    fn resolve(&self, call: &PendingCall, writes: &Writes<'_>) -> (CallTarget, Confidence) {
         let unknown = |name: Option<String>| (CallTarget::Unknown(name), Confidence::Unresolved);
         let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);
         // Property values can change at run time, so members are never certain.
@@ -717,26 +374,18 @@ impl<'s> Collector<'s> {
                     [Some(id)] => Some(*id),
                     _ => None,
                 };
-                let definition = found.and_then(|(scope, _)| {
-                    self.python_definitions.get(&(scope, name.clone())).copied()
-                });
-                if self.language == Language::Python
-                    && found.is_some_and(|(scope, _)| scope == call.scope)
-                    && definition.is_some_and(|end| call.position < end)
-                {
+                let frontend = self.frontend;
+                let here = (call.scope, call.position);
+                if found.is_some_and(|(scope, _)| {
+                    frontend.used_too_early(self, scope, here.0, here.1, name)
+                }) {
                     return unknown(Some(name.clone()));
                 }
-                let wildcard_may_replace = self.language == Language::Python
-                    && found.is_some_and(|(scope, _)| {
-                        self.python_wildcards.get(&scope).is_some_and(|imports| {
-                            imports.iter().any(|&position| {
-                                definition.is_none_or(|end| position > end)
-                                    && (scope != call.scope || position < call.position)
-                            })
-                        })
-                    });
+                let replaced = found.is_some_and(|(scope, _)| {
+                    frontend.may_be_replaced(self, scope, here.0, here.1, name)
+                });
                 match found.map(|(_, binding)| binding) {
-                    Some(Binding::Function(id)) if written.is_empty() && !wildcard_may_replace => {
+                    Some(Binding::Function(id)) if written.is_empty() && !replaced => {
                         (CallTarget::Local(id), Confidence::Resolved)
                     }
                     Some(Binding::Function(id) | Binding::Decorated(id)) => {
@@ -752,23 +401,19 @@ impl<'s> Collector<'s> {
             Callee::Member { object, property } => {
                 let label = format!("{object}.{property}");
                 let found = self.lookup(call.scope, object);
-                if self.language == Language::Python
-                    && found.is_some_and(|(scope, _)| {
-                        writes.contains_key(&(Some(scope), object.as_str()))
-                    })
-                {
-                    return unknown(Some(label));
-                }
-                // A Python class does not exist before its definition runs.
-                if self.language == Language::Python
-                    && found.is_some_and(|(scope, _)| {
-                        scope == call.scope
-                            && self
-                                .python_definitions
-                                .get(&(scope, object.clone()))
-                                .is_some_and(|&end| call.position < end)
-                    })
-                {
+                if found.is_some_and(|(scope, _)| {
+                    let reassigned = self.frontend.reassignment_hides_members()
+                        && writes.contains_key(&(Some(scope), object.as_str()));
+                    // Such as a Python class before its definition runs.
+                    reassigned
+                        || self.frontend.used_too_early(
+                            self,
+                            scope,
+                            call.scope,
+                            call.position,
+                            object,
+                        )
+                }) {
                     return unknown(Some(label));
                 }
                 match found.map(|(_, binding)| binding) {
@@ -815,17 +460,6 @@ fn pattern_names(pattern: Node<'_>) -> Vec<Node<'_>> {
     names
 }
 
-/// Whether the expression is a chain of plain property accesses.
-fn is_path(mut node: Node<'_>) -> bool {
-    while node.kind() == "member_expression" {
-        let Some(object) = node.child_by_field_name("object") else {
-            return false;
-        };
-        node = object;
-    }
-    node.kind() == "identifier"
-}
-
 pub(super) fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
     while node.kind() == "parenthesized_expression" {
         let Some(inner) = node.named_child(0) else {
@@ -834,17 +468,4 @@ pub(super) fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
         node = inner;
     }
     node
-}
-
-fn is_function(node: Node<'_>) -> bool {
-    matches!(
-        node.kind(),
-        "function_expression" | "generator_function" | "arrow_function"
-    )
-}
-
-fn has_token(node: Node<'_>, token: &str) -> bool {
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .any(|child| !child.is_named() && child.kind() == token)
 }

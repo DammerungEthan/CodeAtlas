@@ -1,14 +1,161 @@
 //! Python scope, binding and call collection.
 
+use std::collections::{HashMap, HashSet};
+
 use tree_sitter::Node;
 
-use super::{Binding, Callee, Collector, PendingCall, PythonRedirect, Sink, SourceLocation};
-use crate::analyzer::python;
+use super::{Binding, Callee, Collector, PendingCall, Sink, SourceLocation};
+use crate::analyzer::{
+    frontend::{Frontend, Redirect},
+    python,
+};
+use crate::models::FunctionInfo;
+
+#[derive(Clone, Copy)]
+enum Redirection {
+    Global,
+    Nonlocal,
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    /// Scopes become active at the body, after default values and bases.
+    bodies: HashMap<usize, usize>,
+    classes: HashSet<usize>,
+    functions: HashSet<usize>,
+    redirects: HashMap<usize, HashMap<String, Redirection>>,
+    definitions: HashMap<(usize, String), usize>,
+    wildcards: HashMap<usize, Vec<usize>>,
+    /// Parent label information for the iterative walk.
+    parents: Vec<(usize, Option<usize>, bool)>,
+}
+
+pub(crate) struct Python;
+
+impl Frontend for Python {
+    fn grammar(&self) -> tree_sitter::Language {
+        tree_sitter_python::LANGUAGE.into()
+    }
+
+    fn extract(&self, node: Node<'_>, source: &str, id: usize) -> Option<FunctionInfo> {
+        python::extract(node, source, id)
+    }
+
+    fn enter(
+        &self,
+        collector: &mut Collector<'_>,
+        node: Node<'_>,
+        depth: usize,
+        function: Option<usize>,
+    ) {
+        collector.enter_python(node, depth, function);
+    }
+
+    fn leave(&self, collector: &mut Collector<'_>, depth: usize) {
+        if collector
+            .python
+            .parents
+            .last()
+            .is_some_and(|(d, _, _)| *d == depth)
+        {
+            collector.python.parents.pop();
+        }
+    }
+
+    fn redirect(&self, collector: &Collector<'_>, scope: usize, name: &str) -> Option<Redirect> {
+        let redirect = collector.python.redirects.get(&scope)?.get(name)?;
+        Some(match redirect {
+            Redirection::Global if scope != super::ROOT => Redirect::To(super::ROOT),
+            Redirection::Global => Redirect::Nowhere,
+            Redirection::Nonlocal => collector
+                .python_nonlocal_scope(scope, name)
+                .map_or(Redirect::Nowhere, Redirect::To),
+        })
+    }
+
+    fn used_too_early(
+        &self,
+        collector: &Collector<'_>,
+        declared: usize,
+        scope: usize,
+        position: usize,
+        name: &str,
+    ) -> bool {
+        declared == scope
+            && collector
+                .python
+                .definitions
+                .get(&(declared, name.to_owned()))
+                .is_some_and(|&end| position < end)
+    }
+
+    fn may_be_replaced(
+        &self,
+        collector: &Collector<'_>,
+        declared: usize,
+        scope: usize,
+        position: usize,
+        name: &str,
+    ) -> bool {
+        let definition = collector
+            .python
+            .definitions
+            .get(&(declared, name.to_owned()));
+        collector
+            .python
+            .wildcards
+            .get(&declared)
+            .is_some_and(|imports| {
+                imports.iter().any(|&import| {
+                    definition.is_none_or(|&end| import > end)
+                        && (declared != scope || import < position)
+                })
+            })
+    }
+
+    fn reassignment_hides_members(&self) -> bool {
+        true
+    }
+
+    fn branches<'t>(&self, node: Node<'t>) -> Option<Vec<Node<'t>>> {
+        // `a if test else b`, with the fallback read first.
+        (node.kind() == "conditional_expression").then(|| {
+            [2, 0]
+                .into_iter()
+                .filter_map(|i| node.named_child(i))
+                .collect()
+        })
+    }
+}
 
 impl Collector<'_> {
+    /// Find the nearest enclosing function that actually binds a nonlocal name.
+    fn python_nonlocal_scope(&self, scope: usize, name: &str) -> Option<usize> {
+        let mut parent = self.scopes[scope].parent;
+        while let Some(index) = parent {
+            let redirected = self.python_redirected(index, name);
+            if self.python.functions.contains(&index)
+                && !redirected
+                && self.scopes[index].bindings.contains_key(name)
+            {
+                return Some(index);
+            }
+            parent = self.scopes[index].parent;
+        }
+        None
+    }
+
+    fn python_redirected(&self, scope: usize, name: &str) -> bool {
+        self.python
+            .redirects
+            .get(&scope)
+            .is_some_and(|names| names.contains_key(name))
+    }
+
     pub(super) fn enter_python(&mut self, node: Node<'_>, depth: usize, function: Option<usize>) {
         let is_label = self
-            .python_parents
+            .python
+            .parents
             .last()
             .is_some_and(|(_, label, all)| *all || *label == Some(node.id()));
         let label = match node.kind() {
@@ -16,9 +163,10 @@ impl Collector<'_> {
             "keyword_argument" => node.child_by_field_name("name").map(|n| n.id()),
             _ => None,
         };
-        self.python_parents
+        self.python
+            .parents
             .push((depth, label, node.kind() == "type"));
-        if let Some(scope) = self.python_bodies.remove(&node.id()) {
+        if let Some(scope) = self.python.bodies.remove(&node.id()) {
             self.open.push((depth, scope));
         }
         let scope = self.current();
@@ -34,19 +182,20 @@ impl Collector<'_> {
                     if self.python_redirected(scope, &label) {
                         self.assignments.push((scope, label, None));
                     } else {
-                        self.python_definitions
+                        self.python
+                            .definitions
                             .insert((scope, label.clone()), node.end_byte());
                         self.declare(scope, label, Binding::Class(node.id()));
                     }
                 }
                 let inner = self.push_scope(depth, None);
                 self.open.pop();
-                if self.python_classes.contains(&scope) {
+                if self.python.classes.contains(&scope) {
                     self.scopes[inner].parent = self.scopes[scope].parent;
                 }
-                self.python_classes.insert(inner);
+                self.python.classes.insert(inner);
                 if let Some(body) = node.child_by_field_name("body") {
-                    self.python_bodies.insert(body.id(), inner);
+                    self.python.bodies.insert(body.id(), inner);
                 }
             }
             "identifier" if !is_label && !self.written_nodes.contains(&node.id()) => {
@@ -106,7 +255,7 @@ impl Collector<'_> {
             | "generator_expression" => {
                 // Comprehension targets do not leak into the enclosing scope.
                 let inner = self.push_scope(depth, None);
-                if self.python_classes.contains(&scope) {
+                if self.python.classes.contains(&scope) {
                     self.scopes[inner].parent = self.scopes[scope].parent;
                 }
             }
@@ -143,11 +292,12 @@ impl Collector<'_> {
                         continue;
                     }
                     let redirect = if node.kind() == "global_statement" {
-                        PythonRedirect::Global
+                        Redirection::Global
                     } else {
-                        PythonRedirect::Nonlocal
+                        Redirection::Nonlocal
                     };
-                    self.python_redirects
+                    self.python
+                        .redirects
                         .entry(scope)
                         .or_default()
                         .insert(label, redirect);
@@ -160,7 +310,8 @@ impl Collector<'_> {
                         .named_children(&mut cursor)
                         .any(|n| n.kind() == "wildcard_import")
                     {
-                        self.python_wildcards
+                        self.python
+                            .wildcards
                             .entry(scope)
                             .or_default()
                             .push(node.end_byte());
@@ -238,7 +389,8 @@ impl Collector<'_> {
             if self.python_redirected(outer, &label) {
                 self.assignments.push((outer, label.clone(), Some(id)));
             } else {
-                self.python_definitions
+                self.python
+                    .definitions
                     .insert((outer, label.clone()), node.end_byte());
                 self.declare(outer, label.clone(), binding);
             }
@@ -259,17 +411,17 @@ impl Collector<'_> {
             } else {
                 let end = crate::analyzer::functions::owner(node)
                     .map_or(node.end_byte(), |(parent, _)| parent.end_byte());
-                self.python_definitions.insert((outer, label.clone()), end);
+                self.python.definitions.insert((outer, label.clone()), end);
                 self.declare(outer, label, Binding::Function(id));
             }
         }
         let inner = self.push_scope(depth, Some((id, None)));
         self.open.pop();
-        self.python_functions.insert(inner);
+        self.python.functions.insert(inner);
         if let Some(body) = node.child_by_field_name("body") {
-            self.python_bodies.insert(body.id(), inner);
+            self.python.bodies.insert(body.id(), inner);
         }
-        if self.python_classes.contains(&outer) {
+        if self.python.classes.contains(&outer) {
             // Class namespaces do not enclose function bodies in Python.
             self.scopes[inner].parent = self.scopes[outer].parent;
         }

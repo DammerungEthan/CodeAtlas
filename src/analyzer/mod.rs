@@ -3,6 +3,7 @@
 mod calls;
 mod cpp;
 mod data_flow;
+mod frontend;
 mod functions;
 mod parser;
 mod python;

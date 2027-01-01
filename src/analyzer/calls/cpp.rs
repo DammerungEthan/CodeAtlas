@@ -3,16 +3,24 @@
 //! Only what the file itself declares is known. Included headers are not read,
 //! so inheritance, overloads and `virtual` declared elsewhere stay unseen.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use tree_sitter::Node;
 
 use super::{Binding, Callee, Collector, PendingCall, Sink, SourceLocation, ValueWrite};
-use crate::analyzer::cpp::{self, named};
+use crate::analyzer::{
+    cpp::{self, named},
+    frontend::{Frontend, Writes},
+};
 use crate::models::{CallTarget, Confidence, FunctionInfo, FunctionKind};
 
 #[derive(Default)]
 pub(super) struct Symbols {
+    /// Macro nodes of the file and the ids of their functions.
+    macro_ids: HashMap<usize, usize>,
     /// Reading an included header: only its declarations are kept.
     pub(super) header: bool,
     /// Namespaces and classes around the current node, by syntax depth.
@@ -210,6 +218,75 @@ fn enclosing(context: &str) -> impl Iterator<Item = &str> {
         next = (!current.is_empty()).then(|| current.rfind("::").map_or("", |i| &current[..i]));
         Some(current)
     })
+}
+
+pub(crate) struct Cpp;
+
+impl Frontend for Cpp {
+    fn grammar(&self) -> tree_sitter::Language {
+        tree_sitter_cpp::LANGUAGE.into()
+    }
+
+    /// Removes annotation macros, which hide declarations from the parser.
+    fn prepare<'a>(&self, source: &'a str, headers: &[String]) -> (Cow<'a, str>, Vec<String>) {
+        let names: HashSet<&str> = headers
+            .iter()
+            .map(String::as_str)
+            .chain([source])
+            .flat_map(cpp::annotations)
+            .collect();
+        if names.is_empty() {
+            return (Cow::Borrowed(source), headers.to_vec());
+        }
+        (
+            Cow::Owned(cpp::blank(source, &names)),
+            headers.iter().map(|h| cpp::blank(h, &names)).collect(),
+        )
+    }
+
+    fn extract(&self, node: Node<'_>, source: &str, id: usize) -> Option<FunctionInfo> {
+        cpp::extract(node, source, id)
+    }
+
+    fn enter(
+        &self,
+        collector: &mut Collector<'_>,
+        node: Node<'_>,
+        depth: usize,
+        function: Option<usize>,
+    ) {
+        // A macro is a function of the graph but opens no C++ scope.
+        if let Some(id) = function
+            && node.kind() == "preproc_function_def"
+        {
+            collector.cpp.macro_ids.insert(node.id(), id);
+            collector.enter_cpp(node, depth, None);
+            return;
+        }
+        collector.enter_cpp(node, depth, function);
+    }
+
+    fn leave(&self, collector: &mut Collector<'_>, depth: usize) {
+        collector.leave_cpp(depth);
+    }
+
+    fn branches<'t>(&self, node: Node<'t>) -> Option<Vec<Node<'t>>> {
+        (node.kind() == "conditional_expression").then(|| {
+            ["consequence", "alternative"]
+                .into_iter()
+                .filter_map(|field| node.child_by_field_name(field))
+                .collect()
+        })
+    }
+
+    /// They give a `bool`.
+    fn logical_operators_keep_values(&self) -> bool {
+        false
+    }
+
+    fn describe(&self, collector: &Collector<'_>, functions: &mut [FunctionInfo]) {
+        collector.name_cpp(functions);
+    }
 }
 
 impl Collector<'_> {
@@ -842,7 +919,7 @@ impl Collector<'_> {
             return;
         };
         let name = self.text(name);
-        let id = self.macro_ids.get(&node.id()).copied();
+        let id = self.cpp.macro_ids.get(&node.id()).copied();
         let Some(id) = id else {
             return;
         };
@@ -1482,7 +1559,7 @@ impl Collector<'_> {
         &self,
         scope: usize,
         call: &CppCall,
-        writes: &HashMap<(Option<usize>, &str), Vec<Option<usize>>>,
+        writes: &Writes<'_>,
     ) -> (CallTarget, Confidence) {
         let unknown = |name: String| (CallTarget::Unknown(Some(name)), Confidence::Unresolved);
         let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);

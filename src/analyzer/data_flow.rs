@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use super::{
-    Language, SourceLocation,
+    SourceLocation,
     calls::{Binding, Collector, unparenthesized},
 };
 use crate::models::{CallSite, CallTarget, Confidence, Flow, FlowKind, ReturnInfo, ReturnKind};
@@ -64,6 +64,11 @@ impl Collector<'_> {
         let mut pending = vec![(expression, true)];
         while let Some((node, certain)) = pending.pop() {
             let node = unparenthesized(node);
+            if let Some(branches) = self.frontend.branches(node) {
+                // Popped from the end, so the first branch is read first.
+                pending.extend(branches.into_iter().rev().map(|n| (n, false)));
+                continue;
+            }
             let origin = match node.kind() {
                 "call_expression" | "call" | "new_expression" | "compound_literal_expression" => {
                     Origin::Call(node.id())
@@ -77,31 +82,15 @@ impl Collector<'_> {
                     pending.extend(node.named_child(0).map(|inner| (inner, certain)));
                     continue;
                 }
-                "ternary_expression" => {
-                    for field in ["alternative", "consequence"] {
-                        pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
-                    }
-                    continue;
-                }
-                // C++ writes `?:` with the node name Python uses for `if else`.
-                "conditional_expression" if self.language == Language::Cpp => {
-                    for field in ["alternative", "consequence"] {
-                        pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
-                    }
-                    continue;
-                }
-                "conditional_expression" => {
-                    pending.extend(node.named_child(0).map(|n| (n, false)));
-                    pending.extend(node.named_child(2).map(|n| (n, false)));
-                    continue;
-                }
                 "boolean_operator" => {
                     for field in ["right", "left"] {
                         pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
                     }
                     continue;
                 }
-                "binary_expression" if self.language != Language::Cpp && is_logical(node) => {
+                "binary_expression"
+                    if self.frontend.logical_operators_keep_values() && is_logical(node) =>
+                {
                     for field in ["right", "left"] {
                         pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
                     }

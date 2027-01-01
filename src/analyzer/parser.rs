@@ -1,10 +1,10 @@
 //! Tree-sitter integration and syntax error reporting.
 
-use std::{borrow::Cow, collections::HashSet, fmt};
+use std::fmt;
 
 use tree_sitter::{Node, Parser};
 
-use super::{SourceLocation, calls, cpp, functions, python};
+use super::{SourceLocation, calls, frontend::Frontend};
 use crate::models::{CallSite, Flow, FunctionInfo};
 
 /// Upper bound on reported syntax errors, to keep broken files readable.
@@ -29,11 +29,11 @@ impl Language {
         }
     }
 
-    fn grammar(self) -> tree_sitter::Language {
+    pub(super) fn frontend(self) -> &'static dyn Frontend {
         match self {
-            Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
-            Self::Python => tree_sitter_python::LANGUAGE.into(),
-            Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+            Self::JavaScript => &calls::JavaScript,
+            Self::Python => &calls::Python,
+            Self::Cpp => &calls::Cpp,
         }
     }
 }
@@ -97,17 +97,18 @@ pub fn analyze_with_headers(
     language: Language,
     headers: &[String],
 ) -> Result<Analysis, AnalyzeError> {
-    let (source, headers) = prepare(source, language, headers);
+    let frontend = language.frontend();
+    let (source, headers) = frontend.prepare(source, headers);
     let source = source.as_ref();
     let mut parser = Parser::new();
     parser
-        .set_language(&language.grammar())
+        .set_language(&frontend.grammar())
         .map_err(AnalyzeError::Grammar)?;
     let tree = parser.parse(source, None).ok_or(AnalyzeError::NoTree)?;
     let root = tree.root_node();
 
     let mut analysis = Analysis::default();
-    let mut collector = calls::Collector::new(source, language);
+    let mut collector = calls::Collector::new(source, frontend);
     // Kept until the end: names found in them refer to their text.
     for header in &headers {
         let tree = parser.parse(header, None).ok_or(AnalyzeError::NoTree)?;
@@ -134,11 +135,7 @@ pub fn analyze_with_headers(
         let id = analysis.functions.len();
         let partial = node.has_error() || error_depth.is_some();
         let mut function_id = None;
-        let function = match language {
-            Language::JavaScript => functions::extract(node, source, id),
-            Language::Python => python::extract(node, source, id),
-            Language::Cpp => cpp::extract(node, source, id),
-        };
+        let function = frontend.extract(node, source, id);
         if let Some(mut function) = function {
             function.partial = partial;
             function_id = Some(id);
@@ -167,30 +164,6 @@ pub fn analyze_with_headers(
             depth -= 1;
         }
     }
-}
-
-/// Removes annotation macros from C++ sources.
-fn prepare<'a>(
-    source: &'a str,
-    language: Language,
-    headers: &[String],
-) -> (Cow<'a, str>, Vec<String>) {
-    if language != Language::Cpp {
-        return (Cow::Borrowed(source), Vec::new());
-    }
-    let names: HashSet<&str> = headers
-        .iter()
-        .map(String::as_str)
-        .chain([source])
-        .flat_map(cpp::annotations)
-        .collect();
-    if names.is_empty() {
-        return (Cow::Borrowed(source), headers.to_vec());
-    }
-    (
-        Cow::Owned(cpp::blank(source, &names)),
-        headers.iter().map(|h| cpp::blank(h, &names)).collect(),
-    )
 }
 
 /// Records what a header declares, without looking into function bodies.

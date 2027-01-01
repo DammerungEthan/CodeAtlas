@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.4.0 (in progress, not published).
+**Current phase:** Phase 7 (Release) complete. Version 0.4.0.
 
 ## Completed
 
@@ -25,7 +25,7 @@
 - Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
 ## Pending
-- Push and tag 0.4.0.
+- 0.4: measure again whether the 3D view got slower (about 1 ms more per frame with 200 functions).
 - Manual interface test on Windows, including where settings are saved.
 - Release binaries are unsigned.
 - AppImage tried only on Debian 13; other distributions are untested.
@@ -51,6 +51,7 @@ See the README. Additional implementation limits:
 ## Verification (2027-01-01, Rust 1.101.0)
 - Linux (local): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`.
 - Manual (Linux, virtual display): 2D, 3D, function gallery and pages with `examples/library.js`; search, reload notice and F5; `tests/fixtures/example.py` in 2D, 3D and the gallery; 3D zoom with the buttons and the wheel.
+- Manual (0.4.0): settings pages, welcome screen, 2D, 3D, function pages and the light theme on a virtual display (Linux).
 - Manual (0.3.0): `tests/fixtures/example.cpp` in 2D and 3D; settings window, saved values restored after a restart.
 - Analysis of the 802 system C++ headers in `/usr/include/c++` finished without failures, with and without following their includes.
 - Manual: light theme in 2D, 3D and the gallery; a two-file project with a header, a macro and a missing include.

@@ -4,7 +4,7 @@
 
 ## Completed
 - File loading with native dialog and error messages.
-- C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, overloads by argument count and limited data flow.
+- C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, container elements, overloads by argument count or exact type and limited data flow.
 - Light theme.
 - Settings window, saved to `codeatlas/settings.conf` in the system configuration folder.
 - JavaScript and Python parsing, function extraction, calls and limited data flow.

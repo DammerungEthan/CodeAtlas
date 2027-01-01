@@ -52,6 +52,23 @@ struct VarType {
     indirect: bool,
     /// A smart pointer or `optional`, whose object is reached with `->`.
     wrapper: bool,
+    /// Written as a pointer, which matters to choose an overload.
+    pointer: bool,
+    /// What a container or array holds.
+    element: Option<Box<VarType>>,
+}
+
+/// A type as far as overloads are told apart: its name and whether it is a
+/// pointer. Constness and references are left out.
+type Kind = (String, bool);
+
+/// What is written about one argument of a call.
+enum Argument {
+    Known(Kind),
+    Variable(String),
+    /// `&name`.
+    Address(String),
+    Other,
 }
 
 struct Signature {
@@ -61,11 +78,13 @@ struct Signature {
     definitions: Vec<usize>,
     is_virtual: bool,
     returns: Option<VarType>,
+    /// Parameter types, where written.
+    kinds: Vec<Option<Kind>>,
 }
 
 pub(super) struct CppCall {
     target: Target,
-    arguments: usize,
+    arguments: Vec<Argument>,
     /// Qualified name of the namespace or class the call is written in.
     context: String,
     /// The class whose member the calling function is, if it is one.
@@ -95,6 +114,8 @@ enum Root {
 }
 
 enum Step {
+    /// `[i]`.
+    Element,
     Field(String),
     Call(String, usize),
 }
@@ -111,10 +132,24 @@ enum Owner {
 /// Standard types that stand for the object they hold.
 const WRAPPERS: [&str; 4] = ["unique_ptr", "shared_ptr", "weak_ptr", "optional"];
 const MAKERS: [&str; 2] = ["make_unique", "make_shared"];
+/// Standard containers, by the template argument their elements have.
+const SEQUENCES: [&str; 6] = ["vector", "array", "deque", "list", "span", "forward_list"];
+const MAPS: [&str; 2] = ["map", "unordered_map"];
+/// Container methods that give one element.
+const ACCESSORS: [&str; 3] = ["at", "front", "back"];
 
 /// The first template argument of `name<T>`, however it is qualified, when
 /// `name` is one of `accepted`.
-fn template_argument<'a>(mut node: Node<'a>, source: &str, accepted: &[&str]) -> Option<Node<'a>> {
+fn template_argument<'a>(node: Node<'a>, source: &str, accepted: &[&str]) -> Option<Node<'a>> {
+    nth_template_argument(node, source, accepted, 0)
+}
+
+fn nth_template_argument<'a>(
+    mut node: Node<'a>,
+    source: &str,
+    accepted: &[&str],
+    index: usize,
+) -> Option<Node<'a>> {
     while node.kind() == "qualified_identifier" {
         node = node.child_by_field_name("name")?;
     }
@@ -125,10 +160,34 @@ fn template_argument<'a>(mut node: Node<'a>, source: &str, accepted: &[&str]) ->
     if !accepted.contains(&source.get(name.byte_range())?) {
         return None;
     }
-    let first = named(node.child_by_field_name("arguments")?)
+    let argument = named(node.child_by_field_name("arguments")?)
         .into_iter()
-        .next()?;
-    first.child_by_field_name("type")
+        .nth(index)?;
+    argument.child_by_field_name("type")
+}
+
+/// Whether a declarator writes a `*`.
+fn is_pointer(mut node: Node<'_>) -> bool {
+    loop {
+        if node.kind() == "pointer_declarator" {
+            return true;
+        }
+        let Some(inner) = node
+            .child_by_field_name("declarator")
+            .or_else(|| (node.kind() == "reference_declarator").then(|| named(node).pop())?)
+        else {
+            return false;
+        };
+        node = inner;
+    }
+}
+
+fn is_array(node: Node<'_>) -> bool {
+    let inner = match node.kind() {
+        "init_declarator" => node.child_by_field_name("declarator"),
+        _ => Some(node),
+    };
+    inner.is_some_and(|n| n.kind() == "array_declarator")
 }
 
 fn last_part(name: &str) -> &str {
@@ -245,6 +304,7 @@ impl Collector<'_> {
                 let inner = self.push_scope(depth, None);
                 if let Some(declarator) = node.child_by_field_name("declarator") {
                     self.cpp_declare(node, inner, declarator);
+                    self.cpp_loop_variable(node, inner, declarator);
                 }
             }
             "catch_clause" => {
@@ -343,6 +403,16 @@ impl Collector<'_> {
             self.var_type(kind, indirect)
         });
         let shape = cpp::shape(declarator, self.source);
+        let kinds = cpp::parameter_nodes(declarator)
+            .into_iter()
+            .map(|parameter| {
+                let written = parameter.child_by_field_name("type")?;
+                let pointer = parameter
+                    .child_by_field_name("declarator")
+                    .is_some_and(|d| is_pointer(d) || d.kind().contains("pointer"));
+                Some((cpp::segments(written, self.source).join("::"), pointer))
+            })
+            .collect();
         let mut cursor = node.walk();
         let mut is_virtual = node.children(&mut cursor).any(|c| c.kind() == "virtual");
         let mut cursor = declarator.walk();
@@ -361,6 +431,7 @@ impl Collector<'_> {
                     definitions: Vec::new(),
                     is_virtual: false,
                     returns: None,
+                    kinds,
                 });
                 overloads.len() - 1
             });
@@ -455,6 +526,11 @@ impl Collector<'_> {
         ) {
             kind = kind.child_by_field_name("name")?;
         }
+        // `std::vector<Type> v`: remember what `v[i]` is.
+        let element = template_argument(kind, self.source, &SEQUENCES)
+            .or_else(|| nth_template_argument(kind, self.source, &MAPS, 1))
+            .and_then(|held| self.var_type(held, false))
+            .map(Box::new);
         let held = template_argument(kind, self.source, &WRAPPERS);
         let wrapper = held.is_some();
         if let Some(held) = held {
@@ -466,6 +542,8 @@ impl Collector<'_> {
             context: self.cpp_prefix().to_owned(),
             indirect,
             wrapper,
+            pointer: false,
+            element,
         })
     }
 
@@ -510,8 +588,40 @@ impl Collector<'_> {
             return;
         };
         found.wrapper |= wrapper;
+        found.pointer = !found.wrapper
+            && (is_pointer(declarator)
+                || declarator
+                    .child_by_field_name("value")
+                    .is_some_and(|v| v.kind() == "new_expression"));
+        if is_array(declarator) {
+            found.element = Some(Box::new(found.clone()));
+        }
         let name = self.text(name);
         self.cpp.types.insert((scope, name), found);
+    }
+
+    /// `for (auto& x : items)` gives `x` the type of an element.
+    fn cpp_loop_variable(&mut self, node: Node<'_>, scope: usize, declarator: Node<'_>) {
+        let auto = node
+            .child_by_field_name("type")
+            .is_some_and(|t| t.kind() == "placeholder_type_specifier");
+        let (Some(range), Some((name, _))) = (
+            node.child_by_field_name("right"),
+            cpp::declarator_name(declarator),
+        ) else {
+            return;
+        };
+        if !auto || range.kind() != "identifier" {
+            return;
+        }
+        let class = self.cpp.frames.last().and_then(|f| f.class.clone());
+        let range = self.text(range);
+        if let Ok(found) = self.cpp_variable(scope, class.as_deref(), &range)
+            && let Some(element) = found.element
+        {
+            let name = self.text(name);
+            self.cpp.types.insert((scope, name), *element);
+        }
     }
 
     /// The class `written` names from `context`, if the file declares it.
@@ -532,7 +642,7 @@ impl Collector<'_> {
         &mut self,
         node: Node<'_>,
         scope: usize,
-        target: Option<(Target, usize)>,
+        target: Option<(Target, Vec<Argument>)>,
         context: String,
         immediate: Option<usize>,
     ) {
@@ -552,6 +662,56 @@ impl Collector<'_> {
             location: SourceLocation::of(node),
         };
         self.calls.push((call, immediate));
+    }
+
+    fn cpp_hint(&self, mut node: Node<'_>) -> Argument {
+        node = super::unparenthesized(node);
+        let known = |name: &str| Argument::Known((name.to_owned(), false));
+        match node.kind() {
+            "identifier" => Argument::Variable(self.text(node)),
+            "pointer_expression" => {
+                let address = node
+                    .child_by_field_name("operator")
+                    .is_some_and(|op| op.kind() == "&");
+                match node.child_by_field_name("argument") {
+                    Some(name) if address && name.kind() == "identifier" => {
+                        Argument::Address(self.text(name))
+                    }
+                    _ => Argument::Other,
+                }
+            }
+            "true" | "false" => known("bool"),
+            "char_literal" => known("char"),
+            "string_literal" | "raw_string_literal" => Argument::Known(("char".to_owned(), true)),
+            "number_literal" => {
+                let text = self.text(node).to_ascii_lowercase();
+                let hex = text.starts_with("0x");
+                // Suffixed and hexadecimal numbers have types that depend on
+                // their size.
+                if hex || text.ends_with(['u', 'l', 'z']) {
+                    Argument::Other
+                } else if text.ends_with('f') {
+                    known("float")
+                } else if text.contains(['.', 'e']) {
+                    known("double")
+                } else {
+                    known("int")
+                }
+            }
+            "compound_literal_expression" | "new_expression" => node
+                .child_by_field_name("type")
+                .map_or(Argument::Other, |kind| {
+                    Argument::Known((
+                        cpp::segments(kind, self.source).join("::"),
+                        node.kind() == "new_expression",
+                    ))
+                }),
+            _ => Argument::Other,
+        }
+    }
+
+    fn cpp_hints(&self, arguments: &[Node<'_>]) -> Vec<Argument> {
+        arguments.iter().map(|&a| self.cpp_hint(a)).collect()
     }
 
     fn cpp_arguments(&mut self, node: Node<'_>, scope: usize, arguments: &[Node<'_>]) {
@@ -584,7 +744,7 @@ impl Collector<'_> {
         if !self.cpp_constructed(&class) {
             return;
         }
-        let target = Some((Target::Construct(class), arguments.len()));
+        let target = Some((Target::Construct(class), self.cpp_hints(&arguments)));
         self.call_nodes.insert(node.id(), self.calls.len());
         self.push_cpp_call(node, scope, target, context, None);
         self.cpp_arguments(node, scope, &arguments);
@@ -625,7 +785,7 @@ impl Collector<'_> {
                 _ => return false,
             }
         }
-        for value in values {
+        for &value in &values {
             let line = value.start_position().row + 1;
             self.reads.push((scope, self.text(value), line));
         }
@@ -633,12 +793,15 @@ impl Collector<'_> {
         self.cpp_type(declaration, scope, name);
         let label = self.text(name);
         self.declare(scope, label, Binding::Value);
-        let count = parameters.len();
+        let hints = values
+            .iter()
+            .map(|&value| Argument::Variable(self.text(value)))
+            .collect();
         if let Some(class) = self.cpp_class(&context, &written) {
             self.push_cpp_call(
                 declarator,
                 scope,
-                Some((Target::Construct(class), count)),
+                Some((Target::Construct(class), hints)),
                 context,
                 None,
             );
@@ -702,7 +865,8 @@ impl Collector<'_> {
             if parameters.contains(&callee) {
                 continue;
             }
-            let target = Some((Target::Name(callee), arguments));
+            let hints = (0..arguments).map(|_| Argument::Other).collect();
+            let target = Some((Target::Name(callee), hints));
             self.push_cpp_call(node, scope, target, String::new(), None);
         }
     }
@@ -907,7 +1071,7 @@ impl Collector<'_> {
         };
         let immediate = (callee.kind() == "lambda_expression").then(|| callee.id());
         self.call_nodes.insert(node.id(), self.calls.len());
-        let target = target.map(|target| (target, arguments.len()));
+        let target = target.map(|target| (target, self.cpp_hints(&arguments)));
         self.push_cpp_call(node, scope, target, context, immediate);
         self.cpp_arguments(node, scope, &arguments);
     }
@@ -939,6 +1103,10 @@ impl Collector<'_> {
                 "parenthesized_expression" => node = node.named_child(0)?,
                 "pointer_expression" => {
                     dereferenced = true;
+                    node = node.child_by_field_name("argument")?;
+                }
+                "subscript_expression" => {
+                    steps.push((Step::Element, false));
                     node = node.child_by_field_name("argument")?;
                 }
                 "field_expression" => {
@@ -985,11 +1153,33 @@ impl Collector<'_> {
             .find(|key| self.cpp.functions.contains_key(key) || self.cpp.classes.contains_key(key))
     }
 
-    /// Chooses an overload by the number of arguments.
+    /// The types of the arguments of a call, where they are written.
+    fn cpp_kinds(&self, scope: usize, call: &CppCall) -> Vec<Option<Kind>> {
+        let variable = |name: &str| {
+            self.cpp_variable(scope, call.class.as_deref(), name)
+                .ok()
+                .filter(|found| !found.wrapper && found.element.is_none())
+                .map(|found| (found.name, found.pointer))
+        };
+        call.arguments
+            .iter()
+            .map(|argument| match argument {
+                Argument::Known(kind) => Some(kind.clone()),
+                Argument::Variable(name) => variable(name),
+                Argument::Address(name) => variable(name)
+                    .filter(|(_, pointer)| !pointer)
+                    .map(|(name, _)| (name, true)),
+                Argument::Other => None,
+            })
+            .collect()
+    }
+
+    /// Chooses an overload by the number of arguments and then, among those
+    /// that take as many, by their written types.
     fn cpp_pick(
         &self,
         key: &str,
-        arguments: usize,
+        arguments: &[Option<Kind>],
         label: String,
         uncertain: impl Fn(bool) -> bool,
     ) -> (CallTarget, Confidence) {
@@ -1000,11 +1190,26 @@ impl Collector<'_> {
         let Some(overloads) = self.cpp.functions.get(key) else {
             return unknown;
         };
-        let mut fitting = overloads
+        let count = arguments.len();
+        let fitting: Vec<&Signature> = overloads
             .iter()
-            .filter(|s| s.required <= arguments && arguments <= s.most);
-        let (Some(signature), None) = (fitting.next(), fitting.next()) else {
-            return unknown;
+            .filter(|s| s.required <= count && count <= s.most)
+            .collect();
+        let signature = match fitting[..] {
+            [only] => only,
+            _ => {
+                // An exact match wins over any conversion.
+                let mut exact = fitting.iter().filter(|s| {
+                    arguments
+                        .iter()
+                        .enumerate()
+                        .all(|(i, argument)| argument.is_some() && s.kinds.get(i) == Some(argument))
+                });
+                match (exact.next(), exact.next()) {
+                    (Some(only), None) => only,
+                    _ => return unknown,
+                }
+            }
         };
         match signature.definitions[..] {
             [] => (CallTarget::External(label), Confidence::Unresolved),
@@ -1143,7 +1348,7 @@ impl Collector<'_> {
         &self,
         class: &str,
         method: &str,
-        arguments: usize,
+        arguments: &[Option<Kind>],
         label: String,
         dynamic: bool,
     ) -> (CallTarget, Confidence) {
@@ -1196,6 +1401,8 @@ impl Collector<'_> {
                             context: String::new(),
                             indirect: false,
                             wrapper: false,
+                            pointer: false,
+                            element: None,
                         })
                     }
                 });
@@ -1222,6 +1429,16 @@ impl Collector<'_> {
                 if found.wrapper && !through_arrow {
                     return external();
                 }
+                // `v[i]` and `v.at(i)` are the elements of a container.
+                let accesses_element = match step {
+                    Some(Step::Element) => true,
+                    Some(Step::Call(name, _)) => ACCESSORS.contains(&name.as_str()),
+                    _ => false,
+                };
+                if accesses_element && let Some(element) = found.element {
+                    pending = Some(*element);
+                    continue;
+                }
                 // `auto x = make();` names the function, not the type.
                 let found = match self.cpp_class(&found.context, &found.name) {
                     Some(class) => (class, found.indirect),
@@ -1238,6 +1455,8 @@ impl Collector<'_> {
                 current = found;
             }
             match step {
+                // An `operator[]` of the file's own is not followed.
+                Some(Step::Element) => return unknown(),
                 Some(Step::Field(name)) => match self.cpp_field(&current.0, name) {
                     Some(field) => pending = Some(field),
                     None => return unknown(),
@@ -1255,13 +1474,8 @@ impl Collector<'_> {
                 None => {}
             }
         }
-        self.cpp_method(
-            &current.0,
-            method,
-            call.arguments,
-            label.to_owned(),
-            current.1,
-        )
+        let kinds = self.cpp_kinds(scope, call);
+        self.cpp_method(&current.0, method, &kinds, label.to_owned(), current.1)
     }
 
     pub(super) fn resolve_cpp(
@@ -1272,7 +1486,8 @@ impl Collector<'_> {
     ) -> (CallTarget, Confidence) {
         let unknown = |name: String| (CallTarget::Unknown(Some(name)), Confidence::Unresolved);
         let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);
-        let arguments = call.arguments;
+        let kinds = self.cpp_kinds(scope, call);
+        let arguments = kinds.as_slice();
         match &call.target {
             Target::Name(name) => {
                 // The preprocessor replaces macros before names mean anything.

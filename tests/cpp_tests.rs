@@ -145,11 +145,13 @@ fn follows_values_and_builds_the_graph() {
 }
 
 #[test]
-fn overloads_are_told_apart_only_by_argument_count() {
+fn overloads_are_told_apart_by_arguments() {
     let two = "void f(int a) {}\nvoid f(int a, int b) {}\n";
     assert_eq!(last(&format!("{two}void g() {{ f(1, 2); }}")), PARTIAL(1));
     let same = "void f(int a) {}\nvoid f(double a) {}\nvoid g() { f(1); }";
-    assert_eq!(last(same), unknown("f"));
+    assert_eq!(last(same), PARTIAL(0));
+    let converted = "void f(int a) {}\nvoid f(double a) {}\nvoid g() { f('c'); }";
+    assert_eq!(last(converted), unknown("f"));
     // A count no signature takes means a declaration is elsewhere.
     assert_eq!(last("void f(int a) {}\nvoid g() { f(); }"), unknown("f"));
     // Defaults written on the prototype count.
@@ -368,4 +370,62 @@ fn macros_are_nodes_and_annotations_do_not_hide_code() {
     assert_eq!(analysis.functions[1].kind, FunctionKind::Macro);
     assert_eq!(on_line(&analysis, 3), [LOCAL(0)]);
     assert_eq!(on_line(&analysis, 5), [LOCAL(1)]);
+}
+
+#[test]
+fn overloads_are_chosen_by_exact_argument_types() {
+    let overloads = "struct A {};\nstruct B {};\n\
+                     void f(int) {}\nvoid f(double) {}\nvoid f(const A&) {}\n\
+                     void f(B*) {}\nvoid f(const char*) {}\n";
+    let call = |body: &str| {
+        last(&format!(
+            "{overloads}void g(int n, A a, B b, B* p) {{ {body} }}"
+        ))
+    };
+    for (argument, id) in [
+        ("1", 0),
+        ("n", 0),
+        ("2.5", 1),
+        ("a", 2),
+        ("A{}", 2),
+        ("p", 3),
+        ("&b", 3),
+        ("new B", 3),
+        ("\"x\"", 4),
+    ] {
+        assert_eq!(call(&format!("f({argument});")), PARTIAL(id), "{argument}");
+    }
+    // Only a conversion could apply, or the type is not written.
+    for argument in ["'c'", "1u", "n + 1", "b", "other"] {
+        assert_eq!(call(&format!("f({argument});")), unknown("f"), "{argument}");
+    }
+}
+
+#[test]
+fn elements_of_containers_reach_the_method() {
+    let types = "struct T { void f() {} };\nstruct V { void f() {} T at(int) { return {}; } };\n";
+    let call = |body: &str| last(&format!("{types}void g() {{ {body} }}"));
+    for body in [
+        "std::vector<T> v; v[0].f();",
+        "std::vector<T> v; v.at(0).f();",
+        "std::vector<T> v; v.front().f();",
+        "std::array<T, 3> v; v[1].f();",
+        "std::map<int, T> v; v[1].f();",
+        "std::vector<T*> v; v[0]->f();",
+        "std::vector<std::unique_ptr<T>> v; v.back()->f();",
+        "std::vector<std::vector<T>> v; v[0][1].f();",
+        "T v[4]; v[2].f();",
+        "std::vector<T> v; for (auto& x : v) { x.f(); }",
+    ] {
+        // The method is the first call written; `at` comes after it.
+        let analysis = analyze(&format!("{types}void g() {{ {body} }}"));
+        assert_eq!(on_line(&analysis, 3)[0], LOCAL(0), "{body}");
+    }
+    // A class of the file with its own `at` is followed by its result.
+    let own = analyze(&format!("{types}void g(V v) {{ v.at(0).f(); }}"));
+    assert_eq!(on_line(&own, 3), [LOCAL(0), LOCAL(2)]);
+    assert_eq!(
+        call("std::vector<T> v; v.push_back({});"),
+        external("v.push_back")
+    );
 }

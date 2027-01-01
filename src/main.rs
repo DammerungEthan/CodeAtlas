@@ -4,7 +4,6 @@
 
 mod app;
 mod editor;
-mod graph;
 mod ui;
 
 fn main() -> eframe::Result {

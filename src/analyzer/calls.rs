@@ -1,0 +1,552 @@
+//! Finds call expressions and resolves them with JavaScript's lexical scoping.
+//!
+//! The syntax walk records scopes, bindings and calls; calls are resolved
+//! afterwards so that hoisting and later reassignments are taken into account.
+
+use std::collections::HashMap;
+
+use tree_sitter::Node;
+
+use super::{SourceLocation, functions};
+use crate::models::{CallSite, CallTarget, Confidence};
+
+/// Index of the program scope.
+const ROOT: usize = 0;
+
+#[derive(Clone, Copy)]
+enum Binding {
+    Function(usize),
+    /// Object literal or class, identified by its syntax node.
+    Object(usize),
+    Class(usize),
+    /// Declared without a value.
+    Empty,
+    /// Parameter or any other value.
+    Value,
+    Import,
+    Ambiguous,
+}
+
+/// What `this` refers to: a class or object literal, and whether statically.
+type This = Option<(usize, bool)>;
+
+struct Scope {
+    parent: Option<usize>,
+    /// Nearest scope that receives `var` declarations.
+    var_scope: usize,
+    bindings: HashMap<String, Binding>,
+    function: Option<usize>,
+    this: This,
+}
+
+struct PendingCall {
+    scope: usize,
+    callee: Callee,
+    location: SourceLocation,
+}
+
+enum Callee {
+    Name(String),
+    Member {
+        object: String,
+        property: String,
+    },
+    ThisMember(String),
+    /// A dotted path that is never resolved, such as `a.b.c`.
+    Path(String),
+    Dynamic,
+}
+
+pub(super) struct Collector<'s> {
+    source: &'s str,
+    scopes: Vec<Scope>,
+    /// Open scopes as `(syntax depth, scope index)`.
+    open: Vec<(usize, usize)>,
+    /// `(scope, name, assigned function)` for every reassignment.
+    assignments: Vec<(usize, String, Option<usize>)>,
+    /// Methods by `(container, name, static)`; `None` marks duplicates.
+    members: HashMap<(usize, String, bool), Option<usize>>,
+    /// Functions by syntax node, to resolve immediately invoked ones.
+    function_nodes: HashMap<usize, usize>,
+    calls: Vec<(PendingCall, Option<usize>)>,
+}
+
+impl<'s> Collector<'s> {
+    pub(super) fn new(source: &'s str) -> Self {
+        Self {
+            source,
+            scopes: vec![Scope {
+                parent: None,
+                var_scope: ROOT,
+                bindings: HashMap::new(),
+                function: None,
+                this: None,
+            }],
+            open: Vec::new(),
+            assignments: Vec::new(),
+            members: HashMap::new(),
+            function_nodes: HashMap::new(),
+            calls: Vec::new(),
+        }
+    }
+
+    fn current(&self) -> usize {
+        self.open.last().map_or(ROOT, |&(_, scope)| scope)
+    }
+
+    /// Visits a node in pre-order. `function` is set when the node is one.
+    pub(super) fn enter(&mut self, node: Node<'_>, depth: usize, function: Option<usize>) {
+        if !node.is_named() {
+            return;
+        }
+        let scope = self.current();
+        if let Some(id) = function {
+            self.enter_function(node, depth, id);
+            return;
+        }
+        match node.kind() {
+            "statement_block" | "for_statement" | "switch_body" => {
+                self.push_scope(depth, None);
+            }
+            "for_in_statement" => {
+                let inner = self.push_scope(depth, None);
+                if let Some(left) = node.child_by_field_name("left") {
+                    match node.child_by_field_name("kind") {
+                        Some(kind) if kind.kind() == "var" => {
+                            self.declare_pattern(self.scopes[inner].var_scope, left, Binding::Value)
+                        }
+                        Some(_) => self.declare_pattern(inner, left, Binding::Value),
+                        None => self.reassign_pattern(inner, left),
+                    }
+                }
+            }
+            "catch_clause" => {
+                let inner = self.push_scope(depth, None);
+                if let Some(parameter) = node.child_by_field_name("parameter") {
+                    self.declare_pattern(inner, parameter, Binding::Value);
+                }
+            }
+            "variable_declarator" => self.declarator(node, scope),
+            "class_declaration" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    self.declare(scope, self.text(name), Binding::Class(node.id()));
+                }
+            }
+            "import_specifier" => {
+                let name = node
+                    .child_by_field_name("alias")
+                    .or_else(|| node.child_by_field_name("name"));
+                if let Some(name) = name {
+                    self.declare(ROOT, self.text(name), Binding::Import);
+                }
+            }
+            "import_clause" | "namespace_import" => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    if child.kind() == "identifier" {
+                        self.declare(ROOT, self.text(child), Binding::Import);
+                    }
+                }
+            }
+            "assignment_expression" | "augmented_assignment_expression" => {
+                let assigns_function = node
+                    .child_by_field_name("right")
+                    .is_some_and(|right| is_function(unparenthesized(right)));
+                // Functions record their own assignment with their id.
+                if let Some(left) = node.child_by_field_name("left")
+                    && !(assigns_function && node.kind() == "assignment_expression")
+                {
+                    self.reassign_pattern(scope, left);
+                }
+            }
+            "update_expression" => {
+                if let Some(argument) = node.child_by_field_name("argument") {
+                    self.reassign_pattern(scope, argument);
+                }
+            }
+            "call_expression" => {
+                if let Some(callee) = node.child_by_field_name("function") {
+                    let callee = unparenthesized(callee);
+                    // An immediately invoked function is visited after its call.
+                    let immediate = is_function(callee).then(|| callee.id());
+                    let call = PendingCall {
+                        scope,
+                        callee: self.callee(callee),
+                        location: SourceLocation::of(node),
+                    };
+                    self.calls.push((call, immediate));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Closes the scope opened by the node at `depth`, if any.
+    pub(super) fn leave(&mut self, depth: usize) {
+        if self.open.last().is_some_and(|&(open, _)| open == depth) {
+            self.open.pop();
+        }
+    }
+
+    fn push_scope(&mut self, depth: usize, function: Option<(usize, This)>) -> usize {
+        let parent = self.current();
+        let index = self.scopes.len();
+        let outer = &self.scopes[parent];
+        let scope = Scope {
+            parent: Some(parent),
+            var_scope: if function.is_some() {
+                index
+            } else {
+                outer.var_scope
+            },
+            bindings: HashMap::new(),
+            function: function.map(|(id, _)| id).or(outer.function),
+            this: function.map_or(outer.this, |(_, this)| this),
+        };
+        self.scopes.push(scope);
+        self.open.push((depth, index));
+        index
+    }
+
+    fn enter_function(&mut self, node: Node<'_>, depth: usize, id: usize) {
+        let outer = self.current();
+        self.function_nodes.insert(node.id(), id);
+        let this = self.bind_function(node, outer, id);
+        let inner = self.push_scope(depth, Some((id, this)));
+
+        if matches!(node.kind(), "function_expression" | "generator_function")
+            && let Some(name) = node.child_by_field_name("name")
+        {
+            self.declare(inner, self.text(name), Binding::Function(id));
+        }
+        if let Some(single) = node.child_by_field_name("parameter") {
+            self.declare_pattern(inner, single, Binding::Value);
+        }
+        if let Some(list) = node.child_by_field_name("parameters") {
+            let mut cursor = list.walk();
+            for parameter in list.named_children(&mut cursor) {
+                self.declare_pattern(inner, parameter, Binding::Value);
+            }
+        }
+    }
+
+    /// Records the names under which a function can be called from `outer`.
+    /// Returns what `this` means inside it.
+    fn bind_function(&mut self, node: Node<'_>, outer: usize, id: usize) -> This {
+        let inherited = if node.kind() == "arrow_function" {
+            self.scopes[outer].this
+        } else {
+            None
+        };
+        match node.kind() {
+            "function_declaration" | "generator_function_declaration" => {
+                if let Some(name) = node.child_by_field_name("name") {
+                    self.declare(outer, self.text(name), Binding::Function(id));
+                }
+                return None;
+            }
+            "method_definition" => {
+                let parent = node.parent()?;
+                let container = match parent.kind() {
+                    "class_body" => parent.parent().unwrap_or(parent),
+                    _ => parent,
+                };
+                let is_static = has_token(node, "static");
+                // Accessors are read as properties, never called by name.
+                if !has_token(node, "get")
+                    && !has_token(node, "set")
+                    && let Some(name) = node.child_by_field_name("name")
+                {
+                    self.add_member(container.id(), self.text(name), is_static, id);
+                }
+                return Some((container.id(), is_static));
+            }
+            _ => {}
+        }
+        let Some((parent, value)) = functions::owner(node) else {
+            return inherited;
+        };
+        let is_value = |field| parent.child_by_field_name(field) == Some(value);
+        match parent.kind() {
+            "variable_declarator" if is_value("value") => {
+                if let Some(name) = parent.child_by_field_name("name")
+                    && name.kind() == "identifier"
+                {
+                    let scope = self.declaration_scope(parent, outer);
+                    self.declare(scope, self.text(name), Binding::Function(id));
+                }
+            }
+            "assignment_expression" if is_value("right") => {
+                if let Some(left) = parent.child_by_field_name("left")
+                    && left.kind() == "identifier"
+                {
+                    self.assignments.push((outer, self.text(left), Some(id)));
+                }
+            }
+            "pair" if is_value("value") => {
+                if let Some(object) = parent.parent()
+                    && let Some(key) = parent.child_by_field_name("key")
+                {
+                    self.add_member(object.id(), self.text(key), false, id);
+                    if node.kind() != "arrow_function" {
+                        return Some((object.id(), false));
+                    }
+                }
+            }
+            "field_definition" if is_value("value") => {
+                if let Some(class) = parent.parent().and_then(|body| body.parent())
+                    && let Some(property) = parent.child_by_field_name("property")
+                {
+                    let is_static = has_token(parent, "static");
+                    self.add_member(class.id(), self.text(property), is_static, id);
+                    return Some((class.id(), is_static));
+                }
+            }
+            _ => {}
+        }
+        inherited
+    }
+
+    fn add_member(&mut self, container: usize, name: String, is_static: bool, id: usize) {
+        self.members
+            .entry((container, name, is_static))
+            .and_modify(|existing| *existing = None)
+            .or_insert(Some(id));
+    }
+
+    fn declaration_scope(&self, declarator: Node<'_>, current: usize) -> usize {
+        match declarator.parent() {
+            Some(parent) if parent.kind() == "variable_declaration" => {
+                self.scopes[current].var_scope
+            }
+            _ => current,
+        }
+    }
+
+    fn declarator(&mut self, node: Node<'_>, current: usize) {
+        let Some(name) = node.child_by_field_name("name") else {
+            return;
+        };
+        let scope = self.declaration_scope(node, current);
+        let binding = match node.child_by_field_name("value").map(unparenthesized) {
+            None => Binding::Empty,
+            // Bound when the function itself is visited.
+            Some(value) if is_function(value) && name.kind() == "identifier" => return,
+            Some(value) if value.kind() == "object" => Binding::Object(value.id()),
+            Some(value) if value.kind() == "class" => Binding::Class(value.id()),
+            Some(_) => Binding::Value,
+        };
+        self.declare_pattern(scope, name, binding);
+    }
+
+    fn declare(&mut self, scope: usize, name: String, binding: Binding) {
+        self.scopes[scope]
+            .bindings
+            .entry(name)
+            .and_modify(|existing| *existing = Binding::Ambiguous)
+            .or_insert(binding);
+    }
+
+    /// Declares every name introduced by a (possibly destructuring) pattern.
+    fn declare_pattern(&mut self, scope: usize, pattern: Node<'_>, binding: Binding) {
+        let simple = pattern.kind() == "identifier";
+        for name in pattern_names(pattern) {
+            let binding = if simple { binding } else { Binding::Value };
+            self.declare(scope, self.text(name), binding);
+        }
+    }
+
+    fn reassign_pattern(&mut self, scope: usize, pattern: Node<'_>) {
+        for name in pattern_names(pattern) {
+            self.assignments.push((scope, self.text(name), None));
+        }
+    }
+
+    fn callee(&self, node: Node<'_>) -> Callee {
+        match node.kind() {
+            "identifier" => Callee::Name(self.text(node)),
+            "member_expression" => {
+                let (Some(object), Some(property)) = (
+                    node.child_by_field_name("object"),
+                    node.child_by_field_name("property"),
+                ) else {
+                    return Callee::Dynamic;
+                };
+                match object.kind() {
+                    "identifier" => Callee::Member {
+                        object: self.text(object),
+                        property: self.text(property),
+                    },
+                    "this" => Callee::ThisMember(self.text(property)),
+                    _ if is_path(object) => Callee::Path(self.text(node)),
+                    _ => Callee::Dynamic,
+                }
+            }
+            _ => Callee::Dynamic,
+        }
+    }
+
+    fn text(&self, node: Node<'_>) -> String {
+        functions::text(node, self.source)
+    }
+
+    /// Scope that declares `name` as seen from `scope`.
+    fn lookup(&self, mut scope: usize, name: &str) -> Option<(usize, Binding)> {
+        loop {
+            if let Some(&binding) = self.scopes[scope].bindings.get(name) {
+                return Some((scope, binding));
+            }
+            scope = self.scopes[scope].parent?;
+        }
+    }
+
+    /// A syntax error anywhere may hide a declaration that would change what a
+    /// name refers to, so `has_errors` rules out certainty for the whole file.
+    pub(super) fn finish(self, has_errors: bool) -> Vec<CallSite> {
+        // Group reassignments by the binding they modify.
+        let mut writes: HashMap<(Option<usize>, &str), Vec<Option<usize>>> = HashMap::new();
+        for (scope, name, function) in &self.assignments {
+            let declared = self.lookup(*scope, name).map(|(scope, _)| scope);
+            writes
+                .entry((declared, name.as_str()))
+                .or_default()
+                .push(*function);
+        }
+
+        self.calls
+            .iter()
+            .map(|(call, immediate)| {
+                let (target, mut confidence) =
+                    match immediate.and_then(|node| self.function_nodes.get(&node)) {
+                        Some(&id) => (CallTarget::Local(id), Confidence::Resolved),
+                        None => self.resolve(call, &writes),
+                    };
+                if has_errors && confidence == Confidence::Resolved {
+                    confidence = Confidence::Partial;
+                }
+                CallSite {
+                    caller: self.scopes[call.scope].function,
+                    target,
+                    confidence,
+                    location: call.location,
+                }
+            })
+            .collect()
+    }
+
+    fn resolve(
+        &self,
+        call: &PendingCall,
+        writes: &HashMap<(Option<usize>, &str), Vec<Option<usize>>>,
+    ) -> (CallTarget, Confidence) {
+        let unknown = |name: Option<String>| (CallTarget::Unknown(name), Confidence::Unresolved);
+        let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);
+        // Property values can change at run time, so members are never certain.
+        let member = |container: usize, property: &str, is_static: bool, label: String| match self
+            .members
+            .get(&(container, property.to_owned(), is_static))
+        {
+            Some(&Some(id)) => (CallTarget::Local(id), Confidence::Partial),
+            _ => unknown(Some(label)),
+        };
+
+        match &call.callee {
+            Callee::Name(name) => {
+                let found = self.lookup(call.scope, name);
+                let declared = found.map(|(scope, _)| scope);
+                let written = writes
+                    .get(&(declared, name.as_str()))
+                    .map_or(&[][..], Vec::as_slice);
+                // The single function ever assigned to the name, if that is all.
+                let assigned = match written {
+                    [Some(id)] => Some(*id),
+                    _ => None,
+                };
+                match found.map(|(_, binding)| binding) {
+                    Some(Binding::Function(id)) if written.is_empty() => {
+                        (CallTarget::Local(id), Confidence::Resolved)
+                    }
+                    Some(Binding::Function(id)) => (CallTarget::Local(id), Confidence::Partial),
+                    Some(Binding::Empty) | None if let Some(id) = assigned => {
+                        (CallTarget::Local(id), Confidence::Partial)
+                    }
+                    None | Some(Binding::Import) => external(name.clone()),
+                    Some(_) => unknown(Some(name.clone())),
+                }
+            }
+            Callee::Member { object, property } => {
+                let label = format!("{object}.{property}");
+                match self.lookup(call.scope, object).map(|(_, binding)| binding) {
+                    Some(Binding::Object(node)) => member(node, property, false, label),
+                    Some(Binding::Class(node)) => member(node, property, true, label),
+                    None | Some(Binding::Import) => external(label),
+                    Some(_) => unknown(Some(label)),
+                }
+            }
+            Callee::ThisMember(property) => {
+                let label = format!("this.{property}");
+                match self.scopes[call.scope].this {
+                    Some((container, is_static)) => member(container, property, is_static, label),
+                    None => unknown(Some(label)),
+                }
+            }
+            Callee::Path(path) => external(path.clone()),
+            Callee::Dynamic => unknown(None),
+        }
+    }
+}
+
+/// Identifiers bound or written by a pattern.
+fn pattern_names(pattern: Node<'_>) -> Vec<Node<'_>> {
+    let mut names = Vec::new();
+    let mut pending = vec![pattern];
+    while let Some(node) = pending.pop() {
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => names.push(node),
+            "assignment_pattern" | "object_assignment_pattern" => {
+                pending.extend(node.child_by_field_name("left"));
+            }
+            "pair_pattern" => pending.extend(node.child_by_field_name("value")),
+            "object_pattern" | "array_pattern" | "rest_pattern" => {
+                let mut cursor = node.walk();
+                pending.extend(node.named_children(&mut cursor));
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+/// Whether the expression is a chain of plain property accesses.
+fn is_path(mut node: Node<'_>) -> bool {
+    while node.kind() == "member_expression" {
+        let Some(object) = node.child_by_field_name("object") else {
+            return false;
+        };
+        node = object;
+    }
+    node.kind() == "identifier"
+}
+
+fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == "parenthesized_expression" {
+        let Some(inner) = node.named_child(0) else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+fn is_function(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "function_expression" | "generator_function" | "arrow_function"
+    )
+}
+
+fn has_token(node: Node<'_>, token: &str) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|child| !child.is_named() && child.kind() == token)
+}

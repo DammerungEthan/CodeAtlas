@@ -610,6 +610,7 @@ name = "codeatlas"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "petgraph",
  "rfd",
  "tree-sitter",
  "tree-sitter-javascript",
@@ -2392,6 +2393,7 @@ dependencies = [
  "fixedbitset",
  "hashbrown 0.15.5",
  "indexmap",
+ "serde",
 ]
 
 [[package]]

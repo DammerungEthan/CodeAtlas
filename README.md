@@ -8,6 +8,8 @@ A native desktop application, written in Rust, that statically analyzes a JavaSc
 
 - Open a JavaScript file and read its source with line numbers.
 - List functions with their parameters, category and line range: declarations, function expressions, arrow functions, class methods and object methods.
+- Detect direct calls, resolve them following lexical scoping, and label each one resolved, partial or unresolved.
+- Build a call graph (shown as text for now).
 - Report syntax errors and mark results affected by them.
 
 ## Build

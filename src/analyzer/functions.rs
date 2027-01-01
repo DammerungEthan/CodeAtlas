@@ -89,7 +89,7 @@ fn binding_name(node: Node<'_>, source: &str, kind: &mut FunctionKind) -> Option
 }
 
 /// First ancestor that is not a parenthesis, plus the child leading to `node`.
-fn owner(node: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
+pub(super) fn owner(node: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
     let mut value = node;
     let mut parent = node.parent()?;
     while parent.kind() == "parenthesized_expression" {
@@ -145,7 +145,7 @@ fn parameters(function: Node<'_>, source: &str) -> Vec<String> {
 }
 
 /// Source text of a node with whitespace collapsed to keep it on one line.
-fn text(node: Node<'_>, source: &str) -> String {
+pub(super) fn text(node: Node<'_>, source: &str) -> String {
     let raw = source.get(node.byte_range()).unwrap_or_default();
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }

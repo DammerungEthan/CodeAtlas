@@ -4,8 +4,8 @@ use std::fmt;
 
 use tree_sitter::{Node, Parser};
 
-use super::{SourceLocation, functions};
-use crate::models::FunctionInfo;
+use super::{SourceLocation, calls, functions};
+use crate::models::{CallSite, FunctionInfo};
 
 /// Upper bound on reported syntax errors, to keep broken files readable.
 const MAX_SYNTAX_ISSUES: usize = 50;
@@ -14,6 +14,8 @@ const MAX_SYNTAX_ISSUES: usize = 50;
 pub struct Analysis {
     /// Functions in source order; `FunctionInfo::id` is the index here.
     pub functions: Vec<FunctionInfo>,
+    /// Call expressions in source order.
+    pub calls: Vec<CallSite>,
     /// Empty when the file parsed cleanly. Otherwise the analysis is partial.
     pub syntax_issues: Vec<SyntaxIssue>,
 }
@@ -50,6 +52,7 @@ pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
     let root = tree.root_node();
 
     let mut analysis = Analysis::default();
+    let mut collector = calls::Collector::new(source);
     // Iterative pre-order walk: deeply nested input must not overflow the stack.
     let mut cursor = root.walk();
     // Depth of the outermost ERROR node we are currently inside, if any.
@@ -67,16 +70,21 @@ pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
             }
         }
         let id = analysis.functions.len();
+        let partial = node.has_error() || error_depth.is_some();
+        let mut function_id = None;
         if let Some(mut function) = functions::extract(node, source, id) {
-            function.partial = node.has_error() || error_depth.is_some();
+            function.partial = partial;
+            function_id = Some(id);
             analysis.functions.push(function);
         }
+        collector.enter(node, depth, function_id);
 
         if cursor.goto_first_child() {
             depth += 1;
             continue;
         }
         loop {
+            collector.leave(depth);
             if error_depth == Some(depth) {
                 error_depth = None;
             }
@@ -84,6 +92,7 @@ pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
                 break;
             }
             if !cursor.goto_parent() {
+                analysis.calls = collector.finish(!analysis.syntax_issues.is_empty());
                 return Ok(analysis);
             }
             depth -= 1;

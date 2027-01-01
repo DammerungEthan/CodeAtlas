@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use codeatlas::{
     analyzer::{self, Analysis},
+    graph::{self, CodeGraph},
     services::file_loader,
 };
 use eframe::egui;
@@ -15,6 +16,7 @@ pub struct Document {
     pub path: PathBuf,
     pub lines: Vec<String>,
     pub analysis: Analysis,
+    pub graph: CodeGraph,
 }
 
 impl Document {
@@ -23,10 +25,12 @@ impl Document {
         let source = file_loader::load(&path).map_err(|e| fail(&e))?;
         let analysis = analyzer::analyze(&source).map_err(|e| fail(&e))?;
         let lines = source.lines().map(str::to_owned).collect();
+        let graph = graph::build(&analysis);
         Ok(Self {
             path,
             lines,
             analysis,
+            graph,
         })
     }
 }

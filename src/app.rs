@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use codeatlas::{
-    analyzer::{self, Analysis, SourceLocation},
+    analyzer::{self, Analysis, Language, SourceLocation},
     graph::{self, CodeGraph, GraphView, petgraph::graph::NodeIndex},
     services::file_loader,
 };
@@ -37,11 +37,13 @@ pub struct Document {
 impl Document {
     fn open(path: PathBuf) -> Result<Self, String> {
         let fail = |error: &dyn std::error::Error| format!("{}: {error}", path.display());
+        let language = Language::from_path(&path)
+            .ok_or_else(|| "Unsupported file type. Open a JavaScript or Python file.".to_owned())?;
         let text = file_loader::load(&path).map_err(|e| fail(&e))?;
-        let analysis = analyzer::analyze(&text).map_err(|e| fail(&e))?;
+        let analysis = analyzer::analyze_with_language(&text, language).map_err(|e| fail(&e))?;
         let graph = graph::build(&analysis);
         let view = GraphView::new(&graph);
-        let source = SourceView::new(&text);
+        let source = SourceView::new(&text, language);
         Ok(Self {
             path,
             source,
@@ -84,6 +86,8 @@ impl CodeAtlasApp {
 
     fn pick_file(&mut self) {
         let Some(path) = rfd::FileDialog::new()
+            .add_filter("JavaScript and Python", &["js", "mjs", "cjs", "py"])
+            .add_filter("Python", &["py"])
             .add_filter("JavaScript", &["js", "mjs", "cjs"])
             .add_filter("All files", &["*"])
             .pick_file()

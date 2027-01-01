@@ -6,7 +6,7 @@ use crate::app::{Action, Document};
 
 pub fn show(ui: &mut egui::Ui, document: Option<&mut Document>) -> Option<Action> {
     let Some(document) = document else {
-        ui.centered_and_justified(|ui| ui.weak("Open a JavaScript file to analyze it."));
+        ui.centered_and_justified(|ui| ui.weak("Open a JavaScript or Python file to analyze it."));
         return None;
     };
     let mut action = syntax_warnings(ui, document);

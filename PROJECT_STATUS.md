@@ -4,6 +4,7 @@
 
 ## Completed
 - File loading with native dialog and error messages.
+- JavaScript and Python parsing, function extraction, calls and limited data flow.
 - Tree-sitter extraction of functions, parameters, returns, source locations and syntax errors.
 - Scope-aware call resolution and limited data-flow analysis.
 - `petgraph` graph with an interactive `egui` view: layout, pan, zoom, drag, selection, fit/reset, filters.
@@ -18,6 +19,7 @@
 
 ## Known limitations
 See the README. Additional implementation limits:
+- Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
 - Columns are counted in bytes.
 - At most 50 syntax errors and 32 origins per consumed value are reported.
 - Files over 1 MiB, and everything after a line over 2000 characters, are not highlighted.

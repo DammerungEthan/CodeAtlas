@@ -1,5 +1,6 @@
 //! Read-only source listing with navigation to a range of lines.
 
+use codeatlas::analyzer::Language;
 use eframe::egui::{self, Color32, text::LayoutJob};
 
 use super::syntax;
@@ -15,9 +16,9 @@ pub struct SourceView {
 }
 
 impl SourceView {
-    pub fn new(source: &str) -> Self {
+    pub fn new(source: &str, language: Language) -> Self {
         Self {
-            lines: syntax::highlight(source),
+            lines: syntax::highlight(source, language),
             highlighted: None,
             jump_to: None,
         }

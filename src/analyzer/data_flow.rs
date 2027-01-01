@@ -65,18 +65,29 @@ impl Collector<'_> {
         while let Some((node, certain)) = pending.pop() {
             let node = unparenthesized(node);
             let origin = match node.kind() {
-                "call_expression" => Origin::Call(node.id()),
+                "call_expression" | "call" => Origin::Call(node.id()),
                 "identifier" | "shorthand_property_identifier" => Origin::Variable {
                     scope,
                     name: self.text(node),
                     position: node.start_byte(),
                 },
-                "await_expression" => {
+                "await_expression" | "await" => {
                     pending.extend(node.named_child(0).map(|inner| (inner, certain)));
                     continue;
                 }
                 "ternary_expression" => {
                     for field in ["alternative", "consequence"] {
+                        pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
+                    }
+                    continue;
+                }
+                "conditional_expression" => {
+                    pending.extend(node.named_child(0).map(|n| (n, false)));
+                    pending.extend(node.named_child(2).map(|n| (n, false)));
+                    continue;
+                }
+                "boolean_operator" => {
+                    for field in ["right", "left"] {
                         pending.extend(node.child_by_field_name(field).map(|n| (n, false)));
                     }
                     continue;
@@ -251,7 +262,10 @@ impl Collector<'_> {
             let initializers = candidates.iter().filter(|w| w.initializer).count();
             let write_count = initializers + writes.get(&key).map_or(0, Vec::len);
 
-            if let Binding::Parameter(function) = binding {
+            if let Binding::Parameter(function)
+            | Binding::Instance(_, function)
+            | Binding::ClassReceiver(_, function) = binding
+            {
                 found.push((Traced::Parameter(function), certain && write_count == 0));
             }
             let use_function = self.scopes[scope].function;
@@ -283,14 +297,13 @@ fn is_logical(node: Node<'_>) -> bool {
 
 fn return_kind(value: Node<'_>) -> ReturnKind {
     match value.kind() {
-        "number" | "string" | "true" | "false" | "null" | "undefined" | "regex" => {
-            ReturnKind::Literal
-        }
+        "number" | "integer" | "float" | "string" | "true" | "false" | "null" | "none"
+        | "undefined" | "regex" => ReturnKind::Literal,
         "identifier" => ReturnKind::Identifier,
-        "binary_expression" => ReturnKind::Binary,
-        "call_expression" => ReturnKind::Call,
-        "await_expression" => value.named_child(0).map_or(ReturnKind::Other, return_kind),
-        "ternary_expression" => ReturnKind::Conditional,
+        "binary_expression" | "binary_operator" | "boolean_operator" => ReturnKind::Binary,
+        "call_expression" | "call" => ReturnKind::Call,
+        "await_expression" | "await" => value.named_child(0).map_or(ReturnKind::Other, return_kind),
+        "ternary_expression" | "conditional_expression" => ReturnKind::Conditional,
         _ => ReturnKind::Other,
     }
 }

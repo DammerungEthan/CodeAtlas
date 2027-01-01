@@ -1,0 +1,104 @@
+//! Tree-sitter integration and syntax error reporting.
+
+use std::fmt;
+
+use tree_sitter::{Node, Parser};
+
+use super::{SourceLocation, functions};
+use crate::models::FunctionInfo;
+
+/// Upper bound on reported syntax errors, to keep broken files readable.
+const MAX_SYNTAX_ISSUES: usize = 50;
+
+#[derive(Debug, Default)]
+pub struct Analysis {
+    /// Functions in source order; `FunctionInfo::id` is the index here.
+    pub functions: Vec<FunctionInfo>,
+    /// Empty when the file parsed cleanly. Otherwise the analysis is partial.
+    pub syntax_issues: Vec<SyntaxIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxIssue {
+    pub message: String,
+    pub location: SourceLocation,
+}
+
+#[derive(Debug)]
+pub enum AnalyzeError {
+    Grammar(tree_sitter::LanguageError),
+    NoTree,
+}
+
+impl fmt::Display for AnalyzeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Grammar(error) => write!(f, "Could not load the JavaScript grammar: {error}"),
+            Self::NoTree => write!(f, "The parser did not produce a syntax tree."),
+        }
+    }
+}
+
+impl std::error::Error for AnalyzeError {}
+
+pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .map_err(AnalyzeError::Grammar)?;
+    let tree = parser.parse(source, None).ok_or(AnalyzeError::NoTree)?;
+    let root = tree.root_node();
+
+    let mut analysis = Analysis::default();
+    // Iterative pre-order walk: deeply nested input must not overflow the stack.
+    let mut cursor = root.walk();
+    // Depth of the outermost ERROR node we are currently inside, if any.
+    let mut error_depth: Option<usize> = None;
+    // Tracked here because `TreeCursor::depth` is linear in the depth.
+    let mut depth = 0usize;
+    loop {
+        let node = cursor.node();
+        if node.is_error() || node.is_missing() {
+            if analysis.syntax_issues.len() < MAX_SYNTAX_ISSUES && error_depth.is_none() {
+                analysis.syntax_issues.push(issue(node));
+            }
+            if node.is_error() {
+                error_depth.get_or_insert(depth);
+            }
+        }
+        let id = analysis.functions.len();
+        if let Some(mut function) = functions::extract(node, source, id) {
+            function.partial = node.has_error() || error_depth.is_some();
+            analysis.functions.push(function);
+        }
+
+        if cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            if error_depth == Some(depth) {
+                error_depth = None;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return Ok(analysis);
+            }
+            depth -= 1;
+        }
+    }
+}
+
+fn issue(node: Node<'_>) -> SyntaxIssue {
+    let message = if node.is_missing() {
+        format!("Missing `{}`", node.kind())
+    } else {
+        "Syntax error".to_owned()
+    };
+    SyntaxIssue {
+        message,
+        location: SourceLocation::of(node),
+    }
+}

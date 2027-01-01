@@ -13,7 +13,7 @@ A native desktop app, written in Rust, that turns source code into an interactiv
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)
 
-[Download](https://github.com/DammerungEthan/CodeAtlas/releases/latest) · [Project guide](docs/OVERVIEW.md) · [Guía en español](docs/OVERVIEW.es.md)
+[Download](https://github.com/DammerungEthan/CodeAtlas/releases/latest) · [How to read it](docs/GUIDE.md) · [Cómo interpretarlo](docs/GUIDE.es.md) · [Project guide](docs/OVERVIEW.md) · [Guía en español](docs/OVERVIEW.es.md)
 
 <br>
 

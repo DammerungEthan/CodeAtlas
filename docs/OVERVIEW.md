@@ -176,6 +176,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 
 | File | Purpose |
 | --- | --- |
+| `GUIDE.md`, `GUIDE.es.md` | How to use the app and read what it shows |
 | `OVERVIEW.md` | This document |
 | `OVERVIEW.es.md` | The same, in Spanish |
 | `VISUALIZATION.md`, `VISUALIZATION.es.md` | Analysis and design of the views |

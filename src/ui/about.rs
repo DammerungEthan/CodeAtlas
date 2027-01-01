@@ -32,6 +32,18 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
                 "Built with Rust, egui, Tree-sitter, petgraph and syntect.",
                 "Hecho con Rust, egui, Tree-sitter, petgraph y syntect.",
             ));
+            let guide = format!(
+                "{REPOSITORY}/blob/main/docs/{}",
+                tr("GUIDE.md", "GUIDE.es.md")
+            );
+            ui.hyperlink_to(
+                tr(
+                    "How it works and how to read it",
+                    "Cómo funciona y cómo interpretarlo",
+                ),
+                &guide,
+            )
+            .on_hover_text(&guide);
             ui.hyperlink_to(tr("Source code", "Código fuente"), REPOSITORY)
                 .on_hover_text(REPOSITORY);
         });

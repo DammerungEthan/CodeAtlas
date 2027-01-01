@@ -176,6 +176,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 
 | Archivo | Función |
 | --- | --- |
+| `GUIDE.es.md`, `GUIDE.md` | Cómo usar la app e interpretar lo que muestra |
 | `OVERVIEW.es.md` | Este documento |
 | `VISUALIZATION.md`, `VISUALIZATION.es.md` | Análisis y diseño de las vistas |
 | `OVERVIEW.md` | El mismo, en inglés |

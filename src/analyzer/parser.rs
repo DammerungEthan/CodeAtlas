@@ -4,11 +4,35 @@ use std::fmt;
 
 use tree_sitter::{Node, Parser};
 
-use super::{SourceLocation, calls, functions};
+use super::{SourceLocation, calls, functions, python};
 use crate::models::{CallSite, Flow, FunctionInfo};
 
 /// Upper bound on reported syntax errors, to keep broken files readable.
 const MAX_SYNTAX_ISSUES: usize = 50;
+
+/// The grammar used to analyze a source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    JavaScript,
+    Python,
+}
+
+impl Language {
+    /// Detects Python by extension. Other files retain the JavaScript default.
+    pub fn from_path(path: &std::path::Path) -> Self {
+        match path.extension().and_then(|extension| extension.to_str()) {
+            Some(extension) if extension.eq_ignore_ascii_case("py") => Self::Python,
+            _ => Self::JavaScript,
+        }
+    }
+
+    fn grammar(self) -> tree_sitter::Language {
+        match self {
+            Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+            Self::Python => tree_sitter_python::LANGUAGE.into(),
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Analysis {
@@ -37,7 +61,7 @@ pub enum AnalyzeError {
 impl fmt::Display for AnalyzeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Grammar(error) => write!(f, "Could not load the JavaScript grammar: {error}"),
+            Self::Grammar(error) => write!(f, "Could not load the syntax grammar: {error}"),
             Self::NoTree => write!(f, "The parser did not produce a syntax tree."),
         }
     }
@@ -45,16 +69,22 @@ impl fmt::Display for AnalyzeError {
 
 impl std::error::Error for AnalyzeError {}
 
+/// Analyze JavaScript source. Kept for existing library callers.
 pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
+    analyze_with_language(source, Language::JavaScript)
+}
+
+/// Analyze source using the selected grammar without executing it.
+pub fn analyze_with_language(source: &str, language: Language) -> Result<Analysis, AnalyzeError> {
     let mut parser = Parser::new();
     parser
-        .set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .set_language(&language.grammar())
         .map_err(AnalyzeError::Grammar)?;
     let tree = parser.parse(source, None).ok_or(AnalyzeError::NoTree)?;
     let root = tree.root_node();
 
     let mut analysis = Analysis::default();
-    let mut collector = calls::Collector::new(source);
+    let mut collector = calls::Collector::new(source, language);
     // Iterative pre-order walk: deeply nested input must not overflow the stack.
     let mut cursor = root.walk();
     // Depth of the outermost ERROR node we are currently inside, if any.
@@ -74,7 +104,11 @@ pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
         let id = analysis.functions.len();
         let partial = node.has_error() || error_depth.is_some();
         let mut function_id = None;
-        if let Some(mut function) = functions::extract(node, source, id) {
+        let function = match language {
+            Language::JavaScript => functions::extract(node, source, id),
+            Language::Python => python::extract(node, source, id),
+        };
+        if let Some(mut function) = function {
             function.partial = partial;
             function_id = Some(id);
             analysis.functions.push(function);

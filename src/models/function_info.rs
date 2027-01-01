@@ -9,6 +9,7 @@ pub enum FunctionKind {
     Declaration,
     Expression,
     Arrow,
+    Lambda,
     ClassMethod,
     ObjectMethod,
 }
@@ -19,6 +20,7 @@ impl fmt::Display for FunctionKind {
             Self::Declaration => "function declaration",
             Self::Expression => "function expression",
             Self::Arrow => "arrow function",
+            Self::Lambda => "lambda",
             Self::ClassMethod => "class method",
             Self::ObjectMethod => "object method",
         })

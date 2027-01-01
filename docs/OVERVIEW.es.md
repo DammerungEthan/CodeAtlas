@@ -4,14 +4,14 @@
 
 ## Qué es
 
-CodeAtlas es una aplicación de escritorio escrita en Rust que ayuda a entender un archivo JavaScript. Lo lee y dibuja un grafo: cada función es un nodo, y las líneas muestran quién llama a quién, qué valores pasan de una función a otra y qué devuelve cada una.
+CodeAtlas es una aplicación de escritorio escrita en Rust que ayuda a entender un archivo JavaScript o Python. Lo lee y dibuja un grafo: cada función es un nodo, y las líneas muestran quién llama a quién, qué valores pasan de una función a otra y qué devuelve cada una.
 
 El análisis es **estático**: se lee el código, pero nunca se ejecuta.
 
 ## Cómo funciona
 
 ```text
-archivo .js
+archivo .js o .py
    │  services/file_loader   lee el texto
    ▼
 analyzer/                    construye el árbol sintáctico y extrae
@@ -87,6 +87,8 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `parser.rs` | Usa Tree-sitter, recorre el árbol y registra errores de sintaxis |
 | `functions.rs` | Reconoce funciones y métodos; obtiene nombre y parámetros |
 | `calls.rs` | Lleva la cuenta de los ámbitos y decide a qué función apunta cada llamada |
+| `python.rs` | Funciones y parámetros de Python |
+| `calls/python.rs` | Ámbitos y llamadas de Python |
 | `data_flow.rs` | Sigue valores por variables y parámetros; resume los `return` |
 | `source_location.rs` | Posición (línea y columna) de un elemento |
 
@@ -138,9 +140,11 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 
 | Archivo | Función |
 | --- | --- |
+| `python_tests.rs` | Análisis de Python |
 | `parser_tests.rs` | Funciones, parámetros, posiciones y carga de archivos |
 | `graph_tests.rs` | Llamadas, ámbitos y disposición del grafo |
 | `data_flow_tests.rs` | Flujo de datos y retornos |
+| `fixtures/example.py` | Ejemplo de Python |
 | `fixtures/functions.js` | Todas las formas de declarar funciones |
 | `fixtures/calls.js` | Ejemplo pequeño de llamadas y datos |
 | `fixtures/demo.js` | Ejemplo más completo para probar la interfaz |
@@ -170,7 +174,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | Biblioteca | Para qué |
 | --- | --- |
 | `eframe` / `egui` | Ventana e interfaz |
-| `tree-sitter` y `tree-sitter-javascript` | Analizar la sintaxis |
+| `tree-sitter`, `tree-sitter-javascript` y `tree-sitter-python` | Analizar la sintaxis |
 | `petgraph` | Estructura del grafo |
 | `syntect` | Resaltado de sintaxis |
 | `rfd` | Diálogo para abrir archivos |

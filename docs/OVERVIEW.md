@@ -4,14 +4,14 @@
 
 ## What it is
 
-CodeAtlas is a desktop application written in Rust that helps you understand a JavaScript file. It reads the file and draws a graph: each function is a node, and the lines show who calls whom, which values move between functions and what each one returns.
+CodeAtlas is a desktop application written in Rust that helps you understand a JavaScript or Python file. It reads the file and draws a graph: each function is a node, and the lines show who calls whom, which values move between functions and what each one returns.
 
 The analysis is **static**: the code is read, never executed.
 
 ## How it works
 
 ```text
-.js file
+.js or .py file
    │  services/file_loader   reads the text
    ▼
 analyzer/                    builds the syntax tree and extracts
@@ -87,6 +87,8 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `parser.rs` | Runs Tree-sitter, walks the tree and records syntax errors |
 | `functions.rs` | Recognizes functions and methods; gets name and parameters |
 | `calls.rs` | Tracks scopes and decides which function each call refers to |
+| `python.rs` | Python functions and parameters |
+| `calls/python.rs` | Python scopes and calls |
 | `data_flow.rs` | Follows values through variables and parameters; summarizes `return` |
 | `source_location.rs` | Line and column of an element |
 
@@ -138,9 +140,11 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 
 | File | Purpose |
 | --- | --- |
+| `python_tests.rs` | Python analysis |
 | `parser_tests.rs` | Functions, parameters, locations and file loading |
 | `graph_tests.rs` | Calls, scoping and graph layout |
 | `data_flow_tests.rs` | Data flow and returns |
+| `fixtures/example.py` | Python example |
 | `fixtures/functions.js` | Every supported way of declaring a function |
 | `fixtures/calls.js` | Small example of calls and data |
 | `fixtures/demo.js` | Fuller example for trying the interface |
@@ -170,7 +174,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | Library | Used for |
 | --- | --- |
 | `eframe` / `egui` | Window and interface |
-| `tree-sitter` and `tree-sitter-javascript` | Syntax parsing |
+| `tree-sitter`, `tree-sitter-javascript` and `tree-sitter-python` | Syntax parsing |
 | `petgraph` | Graph structure |
 | `syntect` | Syntax highlighting |
 | `rfd` | Open file dialog |

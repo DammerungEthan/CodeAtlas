@@ -1,4 +1,4 @@
-//! Reads JavaScript source files from disk.
+//! Reads source code files from disk.
 
 use std::{fmt, fs, io, path::Path};
 

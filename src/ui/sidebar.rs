@@ -1,4 +1,4 @@
-//! Left panel: JavaScript source.
+//! Left panel: source code.
 
 use eframe::egui;
 

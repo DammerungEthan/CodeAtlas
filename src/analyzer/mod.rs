@@ -1,10 +1,11 @@
-//! Static analysis of JavaScript source. Analyzed code is never executed.
+//! Static analysis of JavaScript and Python source. Analyzed code is never executed.
 
 mod calls;
 mod data_flow;
 mod functions;
 mod parser;
+mod python;
 mod source_location;
 
-pub use parser::{Analysis, AnalyzeError, SyntaxIssue, analyze};
+pub use parser::{Analysis, AnalyzeError, Language, SyntaxIssue, analyze, analyze_with_language};
 pub use source_location::SourceLocation;

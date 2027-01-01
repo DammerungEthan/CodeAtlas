@@ -1,5 +1,6 @@
-//! JavaScript highlighting with `syntect`, computed once per file.
+//! Syntax highlighting with `syntect`, computed once per file.
 
+use codeatlas::analyzer::Language;
 use eframe::egui::{Color32, FontId, TextFormat, text::LayoutJob};
 use syntect::{easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet};
 
@@ -8,11 +9,14 @@ const MAX_HIGHLIGHTED_BYTES: usize = 1 << 20;
 const MAX_HIGHLIGHTED_LINE: usize = 2_000;
 
 /// One layout job per source line, prefixed with its line number.
-pub fn highlight(source: &str) -> Vec<LayoutJob> {
+pub fn highlight(source: &str, language: Language) -> Vec<LayoutJob> {
     let syntaxes = SyntaxSet::load_defaults_newlines();
     let themes = ThemeSet::load_defaults();
     let mut highlighter = syntaxes
-        .find_syntax_by_extension("js")
+        .find_syntax_by_extension(match language {
+            Language::JavaScript => "js",
+            Language::Python => "py",
+        })
         .zip(themes.themes.get("base16-ocean.dark"))
         .filter(|_| source.len() <= MAX_HIGHLIGHTED_BYTES)
         .map(|(syntax, theme)| HighlightLines::new(syntax, theme));
@@ -67,14 +71,21 @@ mod tests {
 
     #[test]
     fn keeps_one_numbered_job_per_line() {
-        let jobs = highlight("const a = 'x';\r\n\r\nf(a);");
+        let jobs = highlight("const a = 'x';\r\n\r\nf(a);", Language::JavaScript);
         let text: Vec<_> = jobs.iter().map(|job| job.text.as_str()).collect();
         assert_eq!(text, ["1  const a = 'x';", "2  ", "3  f(a);"]);
         assert!(jobs[0].sections.len() > 2, "no colors applied");
     }
 
     #[test]
+    fn highlights_python() {
+        let jobs = highlight("def greet(name):\n    return name\n", Language::Python);
+        assert_eq!(jobs.len(), 2);
+        assert!(jobs[0].sections.len() > 2);
+    }
+
+    #[test]
     fn empty_source_has_no_lines() {
-        assert!(highlight("").is_empty());
+        assert!(highlight("", Language::JavaScript).is_empty());
     }
 }

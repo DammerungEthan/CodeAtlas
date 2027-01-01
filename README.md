@@ -4,7 +4,7 @@
 
 # CodeAtlas
 
-**See how a JavaScript file fits together.**
+**See how a JavaScript or Python file fits together.**
 
 A native desktop app, written in Rust, that turns source code into an interactive map of functions, calls and data flow.
 
@@ -68,7 +68,8 @@ Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XD
 
 ## Quick start
 
-1. Click **Open file…** and choose a `.js`, `.mjs` or `.cjs` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
+1. Click **Open file…** and choose a `.js`, `.mjs`, `.cjs` or `.py` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
+   Files with other extensions or no extension use the JavaScript parser.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
 3. Click a node to inspect it.
 
@@ -86,9 +87,9 @@ cargo run --release
 
 | Area | Supported |
 | --- | --- |
-| Functions | Declarations, function and generator expressions, arrow functions, class methods and fields, object methods, anonymous functions (named by position) |
-| Calls | Direct calls resolved with lexical scoping, immediately invoked functions, `this.method()`, `Object.method()`, static `Class.method()` |
-| Returns | `return` expressions and arrow expression bodies, summarized as written |
+| Functions | JavaScript declarations, expressions, arrows, class and object methods; Python functions, async functions, class methods and lambdas |
+| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable |
+| Returns | `return` expressions, JavaScript arrow bodies and Python lambda bodies, summarized as written |
 | Data flow | Call results through variables and aliases, nested calls, `await`, conditional and logical expressions, parameters passed on |
 
 Every relationship carries a confidence level:
@@ -100,8 +101,9 @@ Every relationship carries a confidence level:
 ## Known limitations
 
 - One file at a time. Imports are not followed; JSX and TypeScript are not targets.
-- `new` expressions and callbacks passed as arguments create no call edges.
-- Instance methods, inheritance and `super` are not resolved.
+- Python member calls are partial. Dynamic dispatch, inheritance, decorators and instance construction are not fully resolved. Comprehensions and advanced Python binding patterns have limited support.
+- JavaScript `new` expressions and callbacks passed as arguments create no call edges.
+- Calls on constructed instances, inherited methods and `super` are not resolved.
 - Data flow does not follow transformed values (`a() + 1`, `x.items`), object or array contents, or undeclared globals, and ignores loop order.
 - With any syntax error in the file, nothing is reported as a resolved call.
 - Analysis runs on the interface thread, so very large files stall the window.

@@ -1,4 +1,4 @@
-//! CodeAtlas: static visualization of JavaScript source code.
+//! CodeAtlas: static visualization of source code.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

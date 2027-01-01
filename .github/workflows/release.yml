@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Builds the packages without publishing, to try them first.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,20 +14,30 @@ jobs:
     strategy:
       matrix:
         include:
-          # An older Ubuntu keeps the binary usable on older distributions.
-          - os: ubuntu-24.04
+          # Building against an old glibc (2.28) covers more distributions.
+          - os: ubuntu-latest
+            container: almalinux:8
             name: linux-x86_64
           - os: windows-latest
             name: windows-x86_64
             # No Visual C++ redistributable needed on the user's machine.
             rustflags: -C target-feature=+crt-static
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
       PACKAGE: codeatlas-${{ github.ref_name }}-${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install stable --profile minimal
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dnf install -y gcc gcc-c++ file
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Install toolchain (Windows)
+        if: runner.os == 'Windows'
+        run: rustup toolchain install stable --profile minimal
       - run: cargo test --locked --release
       - run: cargo build --locked --release
       - name: Package (Linux)
@@ -34,6 +46,7 @@ jobs:
           mkdir "$PACKAGE"
           cp target/release/codeatlas LICENSE README.md "$PACKAGE/"
           tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          packaging/linux/build-appimage.sh "$PWD/$PACKAGE.AppImage"
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -46,11 +59,13 @@ jobs:
           name: ${{ matrix.name }}
           path: |
             *.tar.gz
+            *.AppImage
             *.zip
           if-no-files-found: error
 
   publish:
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write

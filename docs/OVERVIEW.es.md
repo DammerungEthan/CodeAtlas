@@ -148,13 +148,19 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `fixtures/bom.js` | Archivo con marca de orden de bytes |
 | `fixtures/invalid_utf8.js` | Archivo que no es UTF-8 |
 
+### `examples/`
+
+| Archivo | Función |
+| --- | --- |
+| `library.js` | Programa de ejemplo para probar la aplicación |
+
 ### `docs/`
 
 | Archivo | Función |
 | --- | --- |
 | `OVERVIEW.es.md` | Este documento |
 | `OVERVIEW.md` | El mismo, en inglés |
-| `screenshot.png` | Captura usada en el README |
+| `images/*.png` | Capturas usadas en el README |
 | `releases/v0.1.0.md` | Notas de la versión 0.1.0 |
 | `releases/v0.1.1.md` | Notas de la versión 0.1.1 |
 

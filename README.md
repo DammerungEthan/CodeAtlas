@@ -1,50 +1,86 @@
+<div align="center">
+
+<img src="packaging/linux/codeatlas.svg" width="96" alt="CodeAtlas icon">
+
 # CodeAtlas
 
-A native desktop application, written in Rust, that turns a JavaScript file into an interactive graph of its functions, calls and data flow. The analysis is purely static: the analyzed code is never executed.
+**See how a JavaScript file fits together.**
 
-A file-by-file guide to the project is available in [English](docs/OVERVIEW.md) and [Spanish](docs/OVERVIEW.es.md).
+A native desktop app, written in Rust, that turns source code into an interactive map of functions, calls and data flow.
 
-![CodeAtlas with a function selected: highlighted source, graph and inspector](docs/screenshot.png)
+[![Release](https://img.shields.io/github/v/release/DammerungEthan/CodeAtlas)](https://github.com/DammerungEthan/CodeAtlas/releases/latest)
+[![CI](https://github.com/DammerungEthan/CodeAtlas/actions/workflows/ci.yml/badge.svg)](https://github.com/DammerungEthan/CodeAtlas/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)
+
+[Download](https://github.com/DammerungEthan/CodeAtlas/releases/latest) · [Project guide](docs/OVERVIEW.md) · [Guía en español](docs/OVERVIEW.es.md)
+
+<br>
+
+<img src="docs/images/inspector.png" alt="A function selected: its neighbors highlighted in the graph, its source marked and its details in the inspector">
+
+</div>
+
+## Why
+
+Reading an unfamiliar file means jumping between definitions and keeping the connections in your head. CodeAtlas draws them for you: who calls whom, where each value goes and what comes back.
+
+The analysis is **purely static**. Your code is never executed and never leaves your computer.
 
 ## Features
 
-- Open a JavaScript file and read it with syntax highlighting and line numbers.
-- Graph of functions, methods, top-level code and external callees.
-- Separate colors for calls, data flow and returned values; dashed lines for relationships that are not fully resolved.
-- Pan, zoom, drag nodes, fit to screen, reset the view and filter by edge type.
-- Select a node to highlight its neighbors and source, and to inspect parameters, returns and incoming and outgoing relationships.
-- Jump from any entry in the inspector to its source line.
-- Syntax errors are listed; the rest of the file is still analyzed.
+### The whole file at a glance
 
-## Installation
+Functions, methods, top-level code and external calls, laid out from callers to callees. **Blue** lines are calls, **orange** lines are data and **green** lines are returned values.
 
-Download a Linux or Windows x86_64 build from the [releases page](https://github.com/DammerungEthan/CodeAtlas/releases), or build from source as follows. On Linux the AppImage runs on distributions with glibc 2.28 or newer: make it executable with `chmod +x` and run it.
+![Graph of a small lending library with calls, data flow and returns](docs/images/graph.png)
 
-Requirements: a stable Rust toolchain ([rustup](https://rustup.rs)) and a C compiler for the Tree-sitter grammar.
+### Only what you need
 
-### Linux
+Turn off any kind of relationship or hide external calls to read the structure on its own.
 
-On Debian or Ubuntu, `build-essential` provides the compiler. The file dialog uses the XDG desktop portal.
+![The same file showing only calls between its own functions](docs/images/calls.png)
+
+### And also
+
+- **Click a function** to highlight its neighbors, jump to its source and inspect parameters, returns and relationships.
+- **Pan, zoom and drag** nodes; fit to screen or reset the layout.
+- **Syntax highlighting** with line navigation from the inspector.
+- **Honest results:** dashed lines mark whatever could not be fully established.
+- **Broken files welcome:** syntax errors are listed and the rest is still analyzed.
+
+## Download
+
+Get the latest version from the [releases page](https://github.com/DammerungEthan/CodeAtlas/releases/latest).
+
+| System | File | Notes |
+| --- | --- | --- |
+| Linux x86_64 | `.AppImage` | glibc 2.28 or newer, no installation |
+| Linux x86_64 | `.tar.gz` | Same binary, unpacked |
+| Windows x86_64 | `.zip` | Unsigned; Windows may warn you |
 
 ```sh
-cargo build --release
-./target/release/codeatlas
+chmod +x codeatlas-*.AppImage
+./codeatlas-*.AppImage
 ```
 
-### Windows
+Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XDG desktop portal. The AppImage has been tried on Debian 13. The Windows build passes the automated tests but its interface has not been tried by hand, so [reports](https://github.com/DammerungEthan/CodeAtlas/issues) are very welcome.
 
-Install the *Desktop development with C++* workload of the Visual Studio Build Tools, then in PowerShell:
+## Quick start
 
-```powershell
-cargo build --release
-.\target\release\codeatlas.exe
-```
-
-## Usage
-
-1. Click **Open file…** and choose a `.js`, `.mjs` or `.cjs` file.
+1. Click **Open file…** and choose a `.js`, `.mjs` or `.cjs` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
 3. Click a node to inspect it.
+
+## Build from source
+
+You need a stable Rust toolchain ([rustup](https://rustup.rs)) and a C compiler for the Tree-sitter grammar: `build-essential` on Debian or Ubuntu, or the *Desktop development with C++* workload of the Visual Studio Build Tools on Windows.
+
+```sh
+git clone https://github.com/DammerungEthan/CodeAtlas.git
+cd CodeAtlas
+cargo run --release
+```
 
 ## Supported analysis
 
@@ -57,9 +93,9 @@ cargo build --release
 
 Every relationship carries a confidence level:
 
-- **Resolved**: direct static evidence.
-- **Partial**: a likely target or value that could differ at run time.
-- **Unresolved**: external or unknown callee.
+- **Resolved:** direct static evidence.
+- **Partial:** a likely target or value that could differ at run time.
+- **Unresolved:** external or unknown callee.
 
 ## Known limitations
 
@@ -69,7 +105,7 @@ Every relationship carries a confidence level:
 - Data flow does not follow transformed values (`a() + 1`, `x.items`), object or array contents, or undeclared globals, and ignores loop order.
 - With any syntax error in the file, nothing is reported as a resolved call.
 - Analysis runs on the interface thread, so very large files stall the window.
-- Very large graphs become hard to read; the layout does not minimize edge crossings.
+- Large graphs get dense; the layout does not minimize edge crossings.
 
 ## Architecture
 
@@ -84,7 +120,7 @@ src/
   app.rs      Application state and navigation
 ```
 
-The analyzer and graph model do not depend on the interface. A file is analyzed once, when opened.
+The analyzer and graph model do not depend on the interface. A file is analyzed once, when opened. Built with [egui](https://github.com/emilk/egui), [Tree-sitter](https://tree-sitter.github.io), [petgraph](https://github.com/petgraph/petgraph) and [syntect](https://github.com/trishume/syntect).
 
 ## Contributing
 

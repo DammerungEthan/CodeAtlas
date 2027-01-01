@@ -148,13 +148,19 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `fixtures/bom.js` | File with a byte order mark |
 | `fixtures/invalid_utf8.js` | File that is not UTF-8 |
 
+### `examples/`
+
+| File | Purpose |
+| --- | --- |
+| `library.js` | Sample program to try the app with |
+
 ### `docs/`
 
 | File | Purpose |
 | --- | --- |
 | `OVERVIEW.md` | This document |
 | `OVERVIEW.es.md` | The same, in Spanish |
-| `screenshot.png` | Screenshot used in the README |
+| `images/*.png` | Screenshots used in the README |
 | `releases/v0.1.0.md` | Release notes for 0.1.0 |
 | `releases/v0.1.1.md` | Release notes for 0.1.1 |
 

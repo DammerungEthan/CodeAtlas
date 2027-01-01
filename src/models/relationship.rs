@@ -41,3 +41,22 @@ pub struct CallSite {
     pub confidence: Confidence,
     pub location: SourceLocation,
 }
+
+/// A value moving between calls. Indices refer to `Analysis::calls`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowKind {
+    /// The result of one call is an argument of another.
+    Value { producer: usize, consumer: usize },
+    /// A parameter of `function` is passed on as an argument.
+    Parameter { function: usize, consumer: usize },
+    /// A call's result goes back to its caller, which uses it.
+    Return { call: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flow {
+    pub kind: FlowKind,
+    pub variable: Option<String>,
+    pub location: SourceLocation,
+    pub confidence: Confidence,
+}

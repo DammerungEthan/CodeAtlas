@@ -3,25 +3,33 @@
 //! The syntax walk records scopes, bindings and calls; calls are resolved
 //! afterwards so that hoisting and later reassignments are taken into account.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use super::{SourceLocation, functions};
-use crate::models::{CallSite, CallTarget, Confidence};
+use super::{
+    SourceLocation,
+    data_flow::{Sink, ValueWrite},
+    functions,
+};
+use crate::models::{
+    CallSite, CallTarget, Confidence, Flow, FunctionInfo, ParameterUse, ReturnInfo,
+};
 
 /// Index of the program scope.
 const ROOT: usize = 0;
 
 #[derive(Clone, Copy)]
-enum Binding {
+pub(super) enum Binding {
     Function(usize),
     /// Object literal or class, identified by its syntax node.
     Object(usize),
     Class(usize),
     /// Declared without a value.
     Empty,
-    /// Parameter or any other value.
+    /// Parameter of the given function.
+    Parameter(usize),
+    /// Any other value.
     Value,
     Import,
     Ambiguous,
@@ -30,12 +38,12 @@ enum Binding {
 /// What `this` refers to: a class or object literal, and whether statically.
 type This = Option<(usize, bool)>;
 
-struct Scope {
+pub(super) struct Scope {
     parent: Option<usize>,
     /// Nearest scope that receives `var` declarations.
     var_scope: usize,
     bindings: HashMap<String, Binding>,
-    function: Option<usize>,
+    pub(super) function: Option<usize>,
     this: This,
 }
 
@@ -59,7 +67,7 @@ enum Callee {
 
 pub(super) struct Collector<'s> {
     source: &'s str,
-    scopes: Vec<Scope>,
+    pub(super) scopes: Vec<Scope>,
     /// Open scopes as `(syntax depth, scope index)`.
     open: Vec<(usize, usize)>,
     /// `(scope, name, assigned function)` for every reassignment.
@@ -69,6 +77,15 @@ pub(super) struct Collector<'s> {
     /// Functions by syntax node, to resolve immediately invoked ones.
     function_nodes: HashMap<usize, usize>,
     calls: Vec<(PendingCall, Option<usize>)>,
+    /// Position in `calls` of each call node.
+    call_nodes: HashMap<usize, usize>,
+    pub(super) values: Vec<ValueWrite>,
+    pub(super) sinks: Vec<Sink>,
+    pub(super) returns: Vec<(usize, ReturnInfo)>,
+    /// Identifier nodes that declare or overwrite a name, so are not reads.
+    written_nodes: HashSet<usize>,
+    /// `(scope, name, line)` of every identifier read.
+    reads: Vec<(usize, String, usize)>,
 }
 
 impl<'s> Collector<'s> {
@@ -87,6 +104,12 @@ impl<'s> Collector<'s> {
             members: HashMap::new(),
             function_nodes: HashMap::new(),
             calls: Vec::new(),
+            call_nodes: HashMap::new(),
+            values: Vec::new(),
+            sinks: Vec::new(),
+            returns: Vec::new(),
+            written_nodes: HashSet::new(),
+            reads: Vec::new(),
         }
     }
 
@@ -105,6 +128,21 @@ impl<'s> Collector<'s> {
             return;
         }
         match node.kind() {
+            "identifier" | "shorthand_property_identifier"
+                if !self.written_nodes.contains(&node.id()) =>
+            {
+                let line = node.start_position().row + 1;
+                self.reads.push((scope, self.text(node), line));
+            }
+            "return_statement" => {
+                let mut cursor = node.walk();
+                let value = node
+                    .named_children(&mut cursor)
+                    .find(|child| child.kind() != "comment");
+                if let (Some(function), Some(value)) = (self.scopes[scope].function, value) {
+                    self.add_return(function, value, scope);
+                }
+            }
             "statement_block" | "for_statement" | "switch_body" => {
                 self.push_scope(depth, None);
             }
@@ -158,6 +196,12 @@ impl<'s> Collector<'s> {
                 {
                     self.reassign_pattern(scope, left);
                 }
+                if node.kind() == "assignment_expression"
+                    && let Some(left) = node.child_by_field_name("left")
+                    && let Some(right) = node.child_by_field_name("right")
+                {
+                    self.value_write(scope, scope, left, right, false);
+                }
             }
             "update_expression" => {
                 if let Some(argument) = node.child_by_field_name("argument") {
@@ -174,7 +218,20 @@ impl<'s> Collector<'s> {
                         callee: self.callee(callee),
                         location: SourceLocation::of(node),
                     };
+                    self.call_nodes.insert(node.id(), self.calls.len());
                     self.calls.push((call, immediate));
+                }
+                if let Some(arguments) = node.child_by_field_name("arguments") {
+                    let mut cursor = arguments.walk();
+                    for argument in arguments.named_children(&mut cursor) {
+                        let sources = self.sources(argument, scope);
+                        if !sources.is_empty() {
+                            self.sinks.push(Sink {
+                                sources,
+                                consumer: Some(node.id()),
+                            });
+                        }
+                    }
                 }
             }
             _ => {}
@@ -219,13 +276,18 @@ impl<'s> Collector<'s> {
         {
             self.declare(inner, self.text(name), Binding::Function(id));
         }
+        if let Some(body) = node.child_by_field_name("body")
+            && body.kind() != "statement_block"
+        {
+            self.add_return(id, body, inner);
+        }
         if let Some(single) = node.child_by_field_name("parameter") {
-            self.declare_pattern(inner, single, Binding::Value);
+            self.declare_pattern(inner, single, Binding::Parameter(id));
         }
         if let Some(list) = node.child_by_field_name("parameters") {
             let mut cursor = list.walk();
             for parameter in list.named_children(&mut cursor) {
-                self.declare_pattern(inner, parameter, Binding::Value);
+                self.declare_pattern(inner, parameter, Binding::Parameter(id));
             }
         }
     }
@@ -280,6 +342,7 @@ impl<'s> Collector<'s> {
                 if let Some(left) = parent.child_by_field_name("left")
                     && left.kind() == "identifier"
                 {
+                    self.written_nodes.insert(left.id());
                     self.assignments.push((outer, self.text(left), Some(id)));
                 }
             }
@@ -328,6 +391,9 @@ impl<'s> Collector<'s> {
             return;
         };
         let scope = self.declaration_scope(node, current);
+        if let Some(value) = node.child_by_field_name("value") {
+            self.value_write(scope, current, name, value, true);
+        }
         let binding = match node.child_by_field_name("value").map(unparenthesized) {
             None => Binding::Empty,
             // Bound when the function itself is visited.
@@ -351,14 +417,46 @@ impl<'s> Collector<'s> {
     fn declare_pattern(&mut self, scope: usize, pattern: Node<'_>, binding: Binding) {
         let simple = pattern.kind() == "identifier";
         for name in pattern_names(pattern) {
-            let binding = if simple { binding } else { Binding::Value };
+            let binding = match binding {
+                Binding::Parameter(_) => binding,
+                _ if simple => binding,
+                _ => Binding::Value,
+            };
+            self.written_nodes.insert(name.id());
             self.declare(scope, self.text(name), binding);
         }
     }
 
     fn reassign_pattern(&mut self, scope: usize, pattern: Node<'_>) {
         for name in pattern_names(pattern) {
+            self.written_nodes.insert(name.id());
             self.assignments.push((scope, self.text(name), None));
+        }
+    }
+
+    /// Records the value given to every name in `pattern`. The names belong to
+    /// `target` while `value` is evaluated in `scope`.
+    fn value_write(
+        &mut self,
+        target: usize,
+        scope: usize,
+        pattern: Node<'_>,
+        value: Node<'_>,
+        initializer: bool,
+    ) {
+        for name in pattern_names(pattern) {
+            let mut sources = self.sources(value, scope);
+            // A destructured name receives only part of the value.
+            if pattern.kind() != "identifier" {
+                sources.iter_mut().for_each(|source| source.uncertain());
+            }
+            self.values.push(ValueWrite {
+                scope: target,
+                name: self.text(name),
+                sources,
+                position: name.start_byte(),
+                initializer,
+            });
         }
     }
 
@@ -386,12 +484,12 @@ impl<'s> Collector<'s> {
         }
     }
 
-    fn text(&self, node: Node<'_>) -> String {
+    pub(super) fn text(&self, node: Node<'_>) -> String {
         functions::text(node, self.source)
     }
 
     /// Scope that declares `name` as seen from `scope`.
-    fn lookup(&self, mut scope: usize, name: &str) -> Option<(usize, Binding)> {
+    pub(super) fn lookup(&self, mut scope: usize, name: &str) -> Option<(usize, Binding)> {
         loop {
             if let Some(&binding) = self.scopes[scope].bindings.get(name) {
                 return Some((scope, binding));
@@ -402,7 +500,11 @@ impl<'s> Collector<'s> {
 
     /// A syntax error anywhere may hide a declaration that would change what a
     /// name refers to, so `has_errors` rules out certainty for the whole file.
-    pub(super) fn finish(self, has_errors: bool) -> Vec<CallSite> {
+    pub(super) fn finish(
+        self,
+        has_errors: bool,
+        functions: &mut [FunctionInfo],
+    ) -> (Vec<CallSite>, Vec<Flow>) {
         // Group reassignments by the binding they modify.
         let mut writes: HashMap<(Option<usize>, &str), Vec<Option<usize>>> = HashMap::new();
         for (scope, name, function) in &self.assignments {
@@ -413,7 +515,8 @@ impl<'s> Collector<'s> {
                 .push(*function);
         }
 
-        self.calls
+        let calls: Vec<CallSite> = self
+            .calls
             .iter()
             .map(|(call, immediate)| {
                 let (target, mut confidence) =
@@ -431,7 +534,43 @@ impl<'s> Collector<'s> {
                     location: call.location,
                 }
             })
-            .collect()
+            .collect();
+
+        let flows = self.flows(&calls, &self.call_nodes, &writes);
+        self.describe(functions);
+        (calls, flows)
+    }
+
+    /// Fills in the return and parameter details of each function.
+    fn describe(&self, functions: &mut [FunctionInfo]) {
+        for (id, info) in &self.returns {
+            functions[*id].returns.push(info.clone());
+        }
+        // Parameters in declaration order, including unused ones.
+        let mut declared: Vec<(usize, usize, &str)> = Vec::new();
+        for (scope, data) in self.scopes.iter().enumerate() {
+            for (name, binding) in &data.bindings {
+                if let Binding::Parameter(function) = binding {
+                    declared.push((*function, scope, name));
+                }
+            }
+        }
+        declared.sort_unstable();
+        let mut lines: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+        for (scope, name, line) in &self.reads {
+            if let Some((found, Binding::Parameter(_))) = self.lookup(*scope, name) {
+                let lines = lines.entry((found, name)).or_default();
+                if lines.last() != Some(line) {
+                    lines.push(*line);
+                }
+            }
+        }
+        for (function, scope, name) in declared {
+            functions[function].parameter_uses.push(ParameterUse {
+                name: name.to_owned(),
+                lines: lines.remove(&(scope, name)).unwrap_or_default(),
+            });
+        }
     }
 
     fn resolve(
@@ -528,7 +667,7 @@ fn is_path(mut node: Node<'_>) -> bool {
     node.kind() == "identifier"
 }
 
-fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
+pub(super) fn unparenthesized(mut node: Node<'_>) -> Node<'_> {
     while node.kind() == "parenthesized_expression" {
         let Some(inner) = node.named_child(0) else {
             break;

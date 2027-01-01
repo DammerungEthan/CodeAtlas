@@ -57,6 +57,8 @@ pub(super) fn extract(node: Node<'_>, source: &str, id: usize) -> Option<Functio
         kind,
         parameters: parameters(node, source),
         location,
+        returns: Vec::new(),
+        parameter_uses: Vec::new(),
         anonymous,
         partial: false,
     })

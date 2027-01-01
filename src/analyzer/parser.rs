@@ -5,7 +5,7 @@ use std::fmt;
 use tree_sitter::{Node, Parser};
 
 use super::{SourceLocation, calls, functions};
-use crate::models::{CallSite, FunctionInfo};
+use crate::models::{CallSite, Flow, FunctionInfo};
 
 /// Upper bound on reported syntax errors, to keep broken files readable.
 const MAX_SYNTAX_ISSUES: usize = 50;
@@ -16,6 +16,8 @@ pub struct Analysis {
     pub functions: Vec<FunctionInfo>,
     /// Call expressions in source order.
     pub calls: Vec<CallSite>,
+    /// Values moving between calls, in source order.
+    pub flows: Vec<Flow>,
     /// Empty when the file parsed cleanly. Otherwise the analysis is partial.
     pub syntax_issues: Vec<SyntaxIssue>,
 }
@@ -92,7 +94,9 @@ pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
                 break;
             }
             if !cursor.goto_parent() {
-                analysis.calls = collector.finish(!analysis.syntax_issues.is_empty());
+                let has_errors = !analysis.syntax_issues.is_empty();
+                (analysis.calls, analysis.flows) =
+                    collector.finish(has_errors, &mut analysis.functions);
                 return Ok(analysis);
             }
             depth -= 1;

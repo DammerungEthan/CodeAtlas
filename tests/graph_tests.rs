@@ -1,6 +1,6 @@
 use codeatlas::{
     analyzer::analyze,
-    graph::{CodeGraph, NodeCategory, build, petgraph::visit::EdgeRef},
+    graph::{CodeGraph, EdgeKind, NodeCategory, build, petgraph::visit::EdgeRef},
     models::Confidence::{self, Partial, Resolved, Unresolved},
 };
 
@@ -10,10 +10,11 @@ fn graph(source: &str) -> CodeGraph {
     build(&analysis)
 }
 
-/// Edges as `(caller, callee, confidence)` in source order.
+/// Call edges as `(caller, callee, confidence)` in source order.
 fn edges(graph: &CodeGraph) -> Vec<(&str, &str, Confidence)> {
     graph
         .edge_references()
+        .filter(|e| e.weight().kind == EdgeKind::Call)
         .map(|e| {
             (
                 graph[e.source()].name.as_str(),
@@ -169,5 +170,5 @@ fn deeply_nested_calls() {
         "f(".repeat(20_000),
         ")".repeat(20_000)
     );
-    assert_eq!(graph(&source).edge_count(), 20_000);
+    assert_eq!(edges(&graph(&source)).len(), 20_000);
 }

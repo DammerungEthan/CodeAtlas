@@ -3,5 +3,5 @@
 mod function_info;
 mod relationship;
 
-pub use function_info::{FunctionInfo, FunctionKind};
-pub use relationship::{CallSite, CallTarget, Confidence};
+pub use function_info::{FunctionInfo, FunctionKind, ParameterUse, ReturnInfo, ReturnKind};
+pub use relationship::{CallSite, CallTarget, Confidence, Flow, FlowKind};

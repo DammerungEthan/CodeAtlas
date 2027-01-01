@@ -35,6 +35,8 @@ pub struct Node {
     pub name: String,
     pub category: NodeCategory,
     pub parameters: Vec<String>,
+    /// Returned expressions as written.
+    pub returns: Vec<String>,
     /// Absent for entry points and external callees.
     pub location: Option<SourceLocation>,
     pub partial: bool,
@@ -43,11 +45,16 @@ pub struct Node {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeKind {
     Call,
+    DataFlow,
+    /// A result going from the callee back to its caller.
+    Return,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Edge {
     pub kind: EdgeKind,
+    /// Variable or parameter carrying the value.
+    pub variable: Option<String>,
     pub location: SourceLocation,
     pub confidence: Confidence,
 }

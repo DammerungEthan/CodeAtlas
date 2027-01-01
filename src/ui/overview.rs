@@ -1,12 +1,12 @@
 //! Central panel: textual analysis results, until the graph view exists.
 
-use codeatlas::graph::{NodeCategory, petgraph::visit::EdgeRef};
+use codeatlas::graph::{EdgeKind, NodeCategory, petgraph::visit::EdgeRef};
 use eframe::egui;
 
 use crate::app::Document;
 
 pub fn show(ui: &mut egui::Ui, document: Option<&Document>) {
-    ui.heading("Functions and calls");
+    ui.heading("Functions and relationships");
     let Some(document) = document else {
         ui.weak("Open a JavaScript file to analyze it.");
         return;
@@ -51,13 +51,25 @@ pub fn show(ui: &mut egui::Ui, document: Option<&Document>) {
                         node.category, location.start_line, location.end_line
                     ));
                 }
+                if !node.returns.is_empty() {
+                    ui.weak(format!("returns: {}", node.returns.join("  |  ")));
+                }
                 // petgraph yields the newest edge first.
                 let mut calls: Vec<_> = graph.edges(index).collect();
                 calls.reverse();
                 for call in calls {
                     let edge = call.weight();
+                    let kind = match edge.kind {
+                        EdgeKind::Call => "call",
+                        EdgeKind::DataFlow => "data",
+                        EdgeKind::Return => "return",
+                    };
+                    let variable = edge
+                        .variable
+                        .as_ref()
+                        .map_or_else(String::new, |name| format!(" `{name}`"));
                     ui.label(format!(
-                        "    → {}  (line {}, {})",
+                        "    {kind}{variable} → {}  (line {}, {})",
                         graph[call.target()].name,
                         edge.location.start_line,
                         edge.confidence

@@ -16,7 +16,14 @@ const MAX_HEADER_BYTES: u64 = 1 << 20;
 pub enum LoadError {
     NotFound,
     NotAFile,
-    InvalidUtf8 { offset: usize },
+    InvalidUtf8 {
+        offset: usize,
+    },
+    /// Over the reader's limit, both in megabytes.
+    TooLarge {
+        size: u64,
+        limit: u32,
+    },
     Read(io::Error),
 }
 
@@ -32,6 +39,12 @@ impl fmt::Display for LoadError {
                 "The file is not valid UTF-8 (first bad byte: {}).",
                 "El archivo no es UTF-8 válido (primer byte erróneo: {}).",
                 offset
+            )),
+            Self::TooLarge { size, limit } => f.write_str(&trf!(
+                "The file is {} MB, over the limit of {} MB. You can raise it in Settings, Files.",
+                "El archivo pesa {} MB y el límite es {} MB. Puedes subirlo en Ajustes, Archivos.",
+                size,
+                limit
             )),
             Self::Read(error) => f.write_str(&trf!(
                 "The file could not be read: {}",
@@ -51,6 +64,17 @@ pub type Stamp = (SystemTime, u64);
 pub fn stamp(path: &Path) -> Option<Stamp> {
     let metadata = fs::metadata(path).ok()?;
     Some((metadata.modified().ok()?, metadata.len()))
+}
+
+/// Like [`load`], refusing files over `limit` megabytes; zero is no limit.
+/// Analysis needs many times the size of the file in memory.
+pub fn load_within(path: &Path, limit: u32) -> Result<String, LoadError> {
+    let bytes = fs::metadata(path).map_or(0, |metadata| metadata.len());
+    if limit > 0 && bytes > u64::from(limit) << 20 {
+        let size = bytes.div_ceil(1 << 20);
+        return Err(LoadError::TooLarge { size, limit });
+    }
+    load(path)
 }
 
 /// Returns the file contents without a leading byte order mark.

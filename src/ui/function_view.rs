@@ -2,7 +2,7 @@
 //! function with its neighborhood, signature, relationships and source.
 
 use codeatlas::graph::{
-    CodeGraph, EdgeKind, Neighbor, NodeCategory, category_colors, edge_color, neighbors,
+    CodeGraph, EdgeKind, Neighbor, NodeCategory, category_colors, edge_color, neighbors, node_text,
     petgraph::{Direction, graph::NodeIndex},
 };
 use codeatlas::{i18n::tr, trf};
@@ -95,7 +95,7 @@ pub fn list(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
         |ui, rows| {
             for &node in &nodes[rows] {
                 let info = &document.graph[node];
-                let color = category_colors(info.category).1;
+                let color = category_colors(info.category, ui.visuals().dark_mode).1;
                 ui.horizontal(|ui| {
                     ui.colored_label(color, "●");
                     let text = RichText::new(shorten(&info.name, 34)).monospace();
@@ -153,13 +153,11 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
         return response;
     }
     let info = &document.graph[node];
-    let (fill, accent) = category_colors(info.category);
+    let (fill, accent) = category_colors(info.category, ui.visuals().dark_mode);
     let painter = ui.painter_at(rect);
     let corner = CornerRadius::same(10);
-    let background = if response.hovered() && ui.visuals().dark_mode {
+    let background = if response.hovered() {
         fill
-    } else if response.hovered() {
-        ui.visuals().widgets.hovered.bg_fill
     } else {
         ui.visuals().faint_bg_color
     };
@@ -292,7 +290,7 @@ fn page(ui: &mut egui::Ui, document: &mut Document, node: NodeIndex) -> Option<A
 
 fn header(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<Action> {
     let info = &document.graph[node];
-    let (fill, accent) = category_colors(info.category);
+    let (fill, accent) = category_colors(info.category, ui.visuals().dark_mode);
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -468,7 +466,8 @@ fn block(
     lit: bool,
     z: f32,
 ) {
-    let (fill, border) = category_colors(category);
+    let dark = painter.ctx().theme() == egui::Theme::Dark;
+    let (fill, border) = category_colors(category, dark);
     let corner = CornerRadius::same(8);
     let fill = if lit { fill } else { fill.gamma_multiply(0.75) };
     painter.rect_filled(area, corner, fill);
@@ -479,7 +478,7 @@ fn block(
         Align2::CENTER_CENTER,
         shorten(name, max),
         FontId::monospace(12.0 * z),
-        Color32::from_gray(235),
+        node_text(dark),
     );
 }
 
@@ -553,7 +552,7 @@ mod tests {
 
     fn document(file: &str) -> Document {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-        Document::open(path).expect("fixture opens")
+        Document::open(path, 0).expect("fixture opens")
     }
 
     fn render(document: &mut Document, width: f32) {
@@ -638,7 +637,7 @@ mod timing {
             let path = std::env::temp_dir().join(format!("codeatlas-timing-{count}.js"));
             std::fs::write(&path, source).unwrap();
             let start = Instant::now();
-            let mut document = Document::open(path.clone()).unwrap();
+            let mut document = Document::open(path.clone(), 0).unwrap();
             println!("{count} functions: open {:?}", start.elapsed());
             std::fs::remove_file(path).unwrap();
 

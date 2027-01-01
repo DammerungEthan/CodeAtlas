@@ -4,6 +4,9 @@ use codeatlas::graph::{EdgeKind, ViewPreset, edge_color};
 use codeatlas::{i18n::tr, trf};
 use eframe::egui;
 
+use std::path::PathBuf;
+
+use super::welcome::{primary_button, recent_entry};
 use crate::app::{Action, Document, ViewMode, find_id};
 
 #[derive(Default)]
@@ -12,6 +15,8 @@ pub struct ToolbarResponse {
     pub reload_requested: bool,
     pub settings_requested: bool,
     pub about_requested: bool,
+    /// A file chosen from the recent list.
+    pub recent: Option<PathBuf>,
     pub action: Option<Action>,
 }
 
@@ -19,12 +24,23 @@ pub fn show(
     ui: &mut egui::Ui,
     document: Option<&mut Document>,
     error: Option<&str>,
+    recent: &[PathBuf],
 ) -> ToolbarResponse {
     let mut response = ToolbarResponse::default();
     ui.horizontal_wrapped(|ui| {
         ui.strong("CodeAtlas");
         ui.separator();
-        response.open_requested = ui.button(tr("Open file…", "Abrir archivo…")).clicked();
+        response.open_requested = primary_button(ui, tr("Open file…", "Abrir archivo…")).clicked();
+        if !recent.is_empty() {
+            ui.menu_button(tr("Recent", "Recientes"), |ui| {
+                for path in recent {
+                    if recent_entry(ui, path).clicked() {
+                        response.recent = Some(path.clone());
+                        ui.close();
+                    }
+                }
+            });
+        }
         response.settings_requested = ui.button(tr("Settings", "Ajustes")).clicked();
         response.about_requested = ui.button(tr("About", "Acerca de")).clicked();
         if let Some(document) = document {
@@ -164,8 +180,11 @@ fn graph_controls(ui: &mut egui::Ui, document: &mut Document, action: &mut Optio
         );
     }
     ui.checkbox(&mut filters.external, tr("External", "Externos"));
-    ui.weak(tr(
-        "dashed = not fully resolved",
-        "discontinua = no resuelta del todo",
-    ));
+    // The legend on the graph says the same.
+    if !document.view.style.legend {
+        ui.weak(tr(
+            "dashed = not fully resolved",
+            "discontinua = no resuelta del todo",
+        ));
+    }
 }

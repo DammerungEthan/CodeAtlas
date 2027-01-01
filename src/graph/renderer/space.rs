@@ -9,8 +9,8 @@ use eframe::egui::{
 use petgraph::graph::NodeIndex;
 
 use super::{
-    GraphResponse, GraphView, INCOMING, Link, NODE_SIZE, NODE_TEXT, OUTGOING, category_colors,
-    dash_length, edge_color, label,
+    GraphResponse, GraphView, INCOMING, Link, NODE_SIZE, OUTGOING, category_colors, dash_length,
+    edge_color, label, node_text, paint_legend,
 };
 use crate::graph::{
     CodeGraph, EdgeKind,
@@ -252,7 +252,9 @@ impl GraphView {
             self.dragged = None;
         }
         if response.hovered() {
-            let factor = ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta().y * 0.002).exp());
+            let factor = ui.input(|i| {
+                i.zoom_delta() * (i.smooth_scroll_delta().y * 0.002 * self.style.wheel).exp()
+            });
             if factor != 1.0 {
                 self.camera.zoom(factor);
             }
@@ -455,7 +457,7 @@ impl GraphView {
                     let touches = touches_focus(link);
                     let mut strength = fade(depth);
                     if focus.is_some() {
-                        strength = if touches { 1.0 } else { 0.1 };
+                        strength = if touches { 1.0 } else { self.style.fade * 0.3 };
                     }
                     let color =
                         edge_color(link.kind, visuals.dark_mode).gamma_multiply(strength * 0.85);
@@ -463,7 +465,7 @@ impl GraphView {
                     let near_end = blocks[link.to.index()]
                         .as_ref()
                         .map_or(1.0, |b| b.scale.clamp(0.3, 1.0));
-                    let width = if touches { 2.6 } else { 1.4 };
+                    let width = if touches { 2.6 } else { 1.4 } * self.style.edge_width;
                     let stroke = Stroke::new(width * near_end.max(0.6), color);
                     // Arrowhead halfway, where no node can hide it.
                     let middle = (points.len() * 11 / 20).max(1);
@@ -499,7 +501,7 @@ impl GraphView {
                     let index = node.index();
                     let selected = focus == Some(node);
                     let related = incoming[index] || outgoing[index];
-                    let (fill, border) = category_colors(info.category);
+                    let (fill, border) = category_colors(info.category, visuals.dark_mode);
                     let (width, border) = if selected {
                         (3.0, visuals.strong_text_color())
                     } else if incoming[index] {
@@ -514,7 +516,7 @@ impl GraphView {
                     } else if selected || related {
                         1.0
                     } else {
-                        0.25
+                        self.style.fade * 0.72
                     };
                     // Blocks stay opaque; fading blends them into the background.
                     let tone = |color| mix(visuals.panel_fill, color, strength);
@@ -531,11 +533,15 @@ impl GraphView {
                         painter.extend(face_shapes(quad, tone(lit), border));
                     }
                     if let Some(galley) = &labels[index] {
-                        let color = tone(NODE_TEXT);
+                        let color = tone(node_text(visuals.dark_mode));
                         self.paint_label(&painter, rect, block, galley, color, atlas);
                     }
                 }
             }
+        }
+        if self.style.legend {
+            let corner = rect.left_top() + egui::vec2(10.0, 10.0);
+            paint_legend(&painter, corner, Align2::LEFT_TOP, visuals);
         }
         painter.text(
             rect.left_bottom() + egui::vec2(8.0, -8.0),

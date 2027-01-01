@@ -31,6 +31,7 @@ pub struct SourceView {
     source: String,
     language: Language,
     light: bool,
+    numbers: bool,
     lines: Vec<LayoutJob>,
     /// Inclusive, 1-based range drawn highlighted.
     highlighted: Option<(usize, usize)>,
@@ -43,17 +44,19 @@ impl SourceView {
             source: source.to_owned(),
             language,
             light: false,
-            lines: syntax::highlight(source, language, false),
+            numbers: true,
+            lines: syntax::highlight(source, language, false, true),
             highlighted: None,
             jump_to: None,
         }
     }
 
-    /// Colors the code for a light or dark background.
-    pub fn set_light(&mut self, light: bool) {
-        if light != self.light {
-            self.light = light;
-            self.lines = syntax::highlight(&self.source, self.language, light);
+    /// Colors the code for a light or dark background, with or without
+    /// line numbers.
+    pub fn set_style(&mut self, light: bool, numbers: bool) {
+        if (light, numbers) != (self.light, self.numbers) {
+            (self.light, self.numbers) = (light, numbers);
+            self.lines = syntax::highlight(&self.source, self.language, light, numbers);
         }
     }
 

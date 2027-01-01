@@ -1,9 +1,10 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.3.0.
+**Current phase:** Phase 7 (Release) complete. Version 0.4.0 (in progress, not published).
 
 ## Completed
 
+- 0.4: settings window with sections; system theme, accent colors, colorblind-safe lines, graph spacing and line style; recent files, reopen on start, size limit; welcome screen, legend and a new look.
 - Analysis runs on its own thread, with a notice and a Cancel button when it is slow.
 - Each language implements one `Frontend` trait.
 - JavaScript and Python: calls through a variable holding a function, on an object built earlier, on inherited methods and through `super` are linked as partial.
@@ -24,6 +25,7 @@
 - Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
 ## Pending
+- Push and tag 0.4.0.
 - Manual interface test on Windows, including where settings are saved.
 - Release binaries are unsigned.
 - AppImage tried only on Debian 13; other distributions are untested.

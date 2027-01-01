@@ -9,7 +9,7 @@ const MAX_HIGHLIGHTED_BYTES: usize = 1 << 20;
 const MAX_HIGHLIGHTED_LINE: usize = 2_000;
 
 /// One layout job per source line, prefixed with its line number.
-pub fn highlight(source: &str, language: Language, light: bool) -> Vec<LayoutJob> {
+pub fn highlight(source: &str, language: Language, light: bool, numbers: bool) -> Vec<LayoutJob> {
     let syntaxes = SyntaxSet::load_defaults_newlines();
     let themes = ThemeSet::load_defaults();
     let mut highlighter = syntaxes
@@ -33,12 +33,11 @@ pub fn highlight(source: &str, language: Language, light: bool) -> Vec<LayoutJob
         .enumerate()
         .map(|(index, line)| {
             let mut job = LayoutJob::default();
-            let number = format!("{:>width$}  ", index + 1);
-            append(
-                &mut job,
-                &number,
-                Color32::from_gray(if light { 140 } else { 100 }),
-            );
+            if numbers {
+                let number = format!("{:>width$}  ", index + 1);
+                let color = Color32::from_gray(if light { 140 } else { 100 });
+                append(&mut job, &number, color);
+            }
 
             let text = line.trim_end_matches(['\n', '\r']);
             // A skipped line would corrupt the parser state, so give up.
@@ -80,7 +79,12 @@ mod tests {
 
     #[test]
     fn keeps_one_numbered_job_per_line() {
-        let jobs = highlight("const a = 'x';\r\n\r\nf(a);", Language::JavaScript, false);
+        let jobs = highlight(
+            "const a = 'x';\r\n\r\nf(a);",
+            Language::JavaScript,
+            false,
+            true,
+        );
         let text: Vec<_> = jobs.iter().map(|job| job.text.as_str()).collect();
         assert_eq!(text, ["1  const a = 'x';", "2  ", "3  f(a);"]);
         assert!(jobs[0].sections.len() > 2, "no colors applied");
@@ -92,6 +96,7 @@ mod tests {
             "def greet(name):\n    return name\n",
             Language::Python,
             true,
+            true,
         );
         assert_eq!(jobs.len(), 2);
         assert!(jobs[0].sections.len() > 2);
@@ -99,6 +104,6 @@ mod tests {
 
     #[test]
     fn empty_source_has_no_lines() {
-        assert!(highlight("", Language::JavaScript, false).is_empty());
+        assert!(highlight("", Language::JavaScript, false, true).is_empty());
     }
 }

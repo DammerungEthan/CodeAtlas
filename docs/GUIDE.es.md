@@ -119,7 +119,13 @@ Los botones `L12` llevan a la línea 12. Los nombres en azul seleccionan esa fun
 
 ## 6. Ajustes
 
-Tamaño de la interfaz, idioma, tema claro u oscuro, cuadrícula 3D, aviso de cambios y con qué vista y relaciones se abre un archivo.
+La ventana (**Ajustes** o `Ctrl` + `,`) tiene cinco secciones:
+
+- **Apariencia:** idioma, tema (oscuro, claro o el del sistema), color de acento, tamaño de la interfaz y colores aptos para daltonismo.
+- **Grafo:** espacio entre nodos, grosor y forma de las líneas, cuánto se ve lo no relacionado, velocidad de la rueda, leyenda, cuadrícula 3D y con qué vista y relaciones se abre un archivo.
+- **Código:** números de línea.
+- **Archivos:** aviso de cambios, archivos recientes, reabrir el último al iniciar y tamaño máximo (8 MB de entrada).
+- **Atajos:** la lista de teclas y gestos.
 
 ## 7. Qué no ve el análisis
 

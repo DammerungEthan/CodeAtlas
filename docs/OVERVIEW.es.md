@@ -125,6 +125,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | --- | --- |
 | `mod.rs` | Declara los servicios |
 | `file_loader.rs` | Lee el archivo y explica los errores (no existe, no es UTF-8, etc.) |
+| `recent.rs` | Lista de archivos recientes |
 | `background.rs` | Ejecuta el análisis en otro hilo |
 | `settings.rs` | Guarda y lee los ajustes |
 
@@ -149,6 +150,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `function_view.rs` | Lista, galería y página de cada función |
 | `theme.rs` | Tema oscuro |
 | `about.rs` | Ventana «Acerca de» |
+| `welcome.rs` | Pantalla de bienvenida |
 | `settings.rs` | Ventana de ajustes |
 
 ### `tests/`: pruebas

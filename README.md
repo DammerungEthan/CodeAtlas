@@ -100,7 +100,8 @@ Namespaces, classes, constructors, templates and lambdas, with calls resolved th
 - Notices when the file is saved by another program and offers to reload it.
 - Analyzes in the background: the window keeps responding, and you can cancel.
 - English and Spanish interface, following the system language on first start (on Windows it starts in English).
-- Remembers your settings: language, light or dark theme, interface size, the view a file opens with and more.
+- A settings window to choose the theme (dark, light or the system's) and accent color, colorblind-safe lines, node spacing, line width and shape, and more.
+- Keeps your recent files and can reopen the last one.
 - Files with syntax errors still open: the errors are listed and the rest is analyzed.
 
 </details>
@@ -144,6 +145,7 @@ Each release includes `SHA256SUMS` (`sha256sum -c SHA256SUMS --ignore-missing`).
 | Find a function | `Ctrl` + `F` |
 | Focus on the selection | `F` |
 | Reload the file | `F5` |
+| Open a file / settings | `Ctrl` + `O` / `Ctrl` + `,` |
 
 Recognized files: `.js` `.mjs` `.cjs` `.py` `.cpp` `.cc` `.cxx` `.c++` `.hpp` `.hh` `.hxx` `.h++` `.h`. Anything else is read as JavaScript.
 
@@ -181,6 +183,7 @@ These programs are small and were written to probe the analyzer, so read the num
 - One file is shown at a time. Imports are not followed. JSX, TypeScript and C are not supported.
 - Data flow does not follow transformed values (`a() + 1`, `x.items`), the contents of objects or arrays, or undeclared globals, and ignores loop order.
 - With any syntax error in the file, no call is reported as resolved.
+- Analysis needs far more memory than the file takes. Files over 8 MB are refused unless you raise the limit in Settings.
 - Large graphs get dense; the layouts do not minimize edge crossings.
 - The 3D view is drawn on the processor and is not fluid with thousands of functions.
 - Dragging files onto the window does not work on Wayland.
@@ -235,7 +238,7 @@ src/
   analyzer/   Parsing, functions, call resolution, data flow; one frontend per language
   models/     Plain analysis results
   graph/      petgraph model, construction, layout and renderer
-  services/   File loading, settings and background work
+  services/   File loading, settings, recent files and background work
   editor/     Highlighted source view
   ui/         Toolbar, panels, inspector, function views and windows
   i18n.rs     English and Spanish texts

@@ -125,6 +125,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | --- | --- |
 | `mod.rs` | Declares the services |
 | `file_loader.rs` | Reads the file and explains failures (missing, not UTF-8, etc.) |
+| `recent.rs` | The list of recent files |
 | `background.rs` | Runs the analysis on another thread |
 | `settings.rs` | Saves and reads the settings |
 
@@ -149,6 +150,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `function_view.rs` | List, gallery and page of each function |
 | `theme.rs` | Dark theme |
 | `about.rs` | About window |
+| `welcome.rs` | Welcome screen |
 | `settings.rs` | Settings window |
 
 ### `tests/`

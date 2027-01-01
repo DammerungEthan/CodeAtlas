@@ -119,7 +119,13 @@ The `L12` buttons go to line 12. Names in blue select that function.
 
 ## 6. Settings
 
-Interface size, language, light or dark theme, 3D grid, change notices, and the view and relationships a file opens with.
+The window (**Settings** or `Ctrl` + `,`) has five sections:
+
+- **Appearance:** language, theme (dark, light or the system's), accent color, interface size and colorblind-safe colors.
+- **Graph:** room between nodes, line width and shape, how visible unrelated nodes stay, wheel speed, legend, 3D grid, and the view and relationships a file opens with.
+- **Code:** line numbers.
+- **Files:** change notices, recent files, reopening the last one on start and the largest size (8 MB at first).
+- **Shortcuts:** the list of keys and gestures.
 
 ## 7. What the analysis does not see
 

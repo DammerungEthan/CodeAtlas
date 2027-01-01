@@ -12,5 +12,8 @@ pub use layout::layout;
 pub use model::{CodeGraph, Edge, EdgeKind, Node, NodeCategory};
 pub use neighborhood::{Neighbor, neighbors};
 pub use petgraph;
-pub use renderer::{Filters, GraphResponse, GraphView, ViewPreset, category_colors, edge_color};
+pub use renderer::{
+    Filters, GraphResponse, GraphStyle, GraphView, ViewPreset, category_colors, edge_color,
+    node_text, set_color_safe,
+};
 pub use space::{Camera, Vec3, layout3d};

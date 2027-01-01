@@ -7,11 +7,15 @@ use std::{
 
 use codeatlas::{
     analyzer::{self, Analysis, Language, SourceLocation},
-    graph::{self, CodeGraph, GraphView, NodeCategory, ViewPreset, petgraph::graph::NodeIndex},
+    graph::{
+        self, CodeGraph, GraphStyle, GraphView, NodeCategory, ViewPreset,
+        petgraph::graph::NodeIndex,
+    },
     i18n::{self, tr},
     services::{
         background::Task,
         file_loader::{self, Stamp},
+        recent::Recent,
         settings::{Settings, StartView},
     },
     trf,
@@ -21,7 +25,8 @@ use eframe::egui;
 use crate::{
     editor::source_view::SourceView,
     ui::{
-        about, function_view, graph_panel, inspector, settings, sidebar, theme, toolbar, zoom::Zoom,
+        about, function_view, graph_panel, inspector, settings, sidebar, theme, toolbar, welcome,
+        zoom::Zoom,
     },
 };
 
@@ -93,12 +98,13 @@ pub struct Document {
 }
 
 impl Document {
-    pub(crate) fn open(path: PathBuf) -> Result<Self, String> {
+    /// Refuses files over `limit` megabytes; zero is no limit.
+    pub(crate) fn open(path: PathBuf, limit: u32) -> Result<Self, String> {
         let fail = |error: &dyn std::error::Error| format!("{}: {error}", path.display());
         let language = Language::from_path(&path);
         // Taken before reading, so a change made meanwhile is noticed.
         let stamp = file_loader::stamp(&path);
-        let text = file_loader::load(&path).map_err(|e| fail(&e))?;
+        let text = file_loader::load_within(&path, limit).map_err(|e| fail(&e))?;
         let included = if language == Language::Cpp {
             file_loader::headers(&path, &text)
         } else {
@@ -309,6 +315,10 @@ pub struct CodeAtlasApp {
     /// Absent in tests and when the system has no place for preferences.
     settings_path: Option<PathBuf>,
     settings_open: bool,
+    settings_page: settings::Page,
+    recent: Recent,
+    /// Beside the settings; absent when they are.
+    recent_path: Option<PathBuf>,
     about_open: bool,
     /// Wakes the interface when an analysis ends.
     context: Option<egui::Context>,
@@ -322,13 +332,41 @@ impl CodeAtlasApp {
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
         i18n::set(settings.language);
-        theme::apply(&cc.egui_ctx, settings.light);
+        graph::set_color_safe(settings.color_safe);
+        theme::apply(&cc.egui_ctx, settings.theme, settings.accent);
         cc.egui_ctx.set_zoom_factor(settings.interface_scale);
-        Self {
+        let recent_path = settings_path
+            .as_ref()
+            .map(|path| path.with_file_name("recent.txt"));
+        let recent = match &recent_path {
+            Some(path) if settings.remember_recent => Recent::load(path),
+            _ => Recent::default(),
+        };
+        let mut app = Self {
             settings,
             settings_path,
+            recent,
+            recent_path,
             context: Some(cc.egui_ctx.clone()),
             ..Self::default()
+        };
+        if app.settings.reopen_last
+            && let Some(last) = app.recent.paths().first()
+        {
+            app.open(last.clone());
+        }
+        app
+    }
+
+    fn save_recent(&mut self) {
+        if let Some(path) = &self.recent_path
+            && let Err(error) = self.recent.save(path)
+        {
+            self.error = Some(trf!(
+                "The recent files could not be saved: {}",
+                "No se pudieron guardar los recientes: {}",
+                error
+            ));
         }
     }
 
@@ -378,7 +416,8 @@ impl CodeAtlasApp {
         let context = self.context.clone();
         let job = {
             let path = path.clone();
-            move || Document::open(path)
+            let limit = self.settings.max_file_mb;
+            move || Document::open(path, limit)
         };
         let wake = move || {
             if let Some(context) = context {
@@ -431,8 +470,13 @@ impl CodeAtlasApp {
                         }
                     }
                 }
+                let path = document.path.clone();
                 self.document = Some(document);
                 self.error = None;
+                if self.settings.remember_recent {
+                    self.recent.add(std::path::absolute(&path).unwrap_or(path));
+                    self.save_recent();
+                }
             }
             // The previously loaded file stays on screen.
             Err(message) => self.error = Some(message),
@@ -508,7 +552,8 @@ impl CodeAtlasApp {
             .inner
     }
 
-    /// F5 reloads, Ctrl+F searches and F focuses the selection.
+    /// F5 reloads, Ctrl+F searches and F focuses the selection. Ctrl+O and
+    /// Ctrl+, are read apart, as they work without a file.
     fn shortcuts(&mut self, ctx: &egui::Context) -> (bool, Option<Action>) {
         let typing = ctx.egui_wants_keyboard_input();
         let (reload, find, focus) = ctx.input(|i| {
@@ -529,13 +574,27 @@ impl eframe::App for CodeAtlasApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.collect();
         // Panel order matters: the central panel takes the remaining space.
+        let bar =
+            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(10, 7));
         let toolbar = egui::Panel::top("toolbar")
+            .frame(bar)
             .show(ui, |ui| {
-                toolbar::show(ui, self.document.as_mut(), self.error.as_deref())
+                toolbar::show(
+                    ui,
+                    self.document.as_mut(),
+                    self.error.as_deref(),
+                    self.recent.paths(),
+                )
             })
             .inner;
 
-        if toolbar.settings_requested {
+        let (open_key, settings_key) = ui.input_mut(|i| {
+            (
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::O),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma),
+            )
+        });
+        if toolbar.settings_requested || settings_key {
             self.settings_open = !self.settings_open;
         }
         if toolbar.about_requested {
@@ -546,19 +605,37 @@ impl eframe::App for CodeAtlasApp {
             about::show(ui.ctx(), &mut self.about_open);
         }
         if let Some(document) = &mut self.document {
-            document.view.floor = self.settings.floor;
-            document.source.set_light(!ui.visuals().dark_mode);
+            let settings = &self.settings;
+            document.view.floor = settings.floor;
+            document.view.style = GraphStyle {
+                edge_width: settings.edge_width.factor(),
+                straight_edges: settings.straight_edges,
+                fade: settings.fade as f32 / 100.0,
+                wheel: settings.wheel as f32 / 100.0,
+                legend: settings.legend,
+            };
+            document.view.set_spacing(settings.spacing.factor());
+            document
+                .source
+                .set_style(!ui.visuals().dark_mode, settings.line_numbers);
         }
 
         self.show_loading(ui);
         let reload_offered = self.watch_file(ui);
         let (reload_key, key_action) = self.shortcuts(ui.ctx());
 
+        let mut welcomed = welcome::Response::default();
         let action = match &mut self.document {
             Some(document) if document.mode == ViewMode::Functions => {
                 functions_layout(ui, document)
             }
-            _ => graph_layout(ui, self.document.as_mut()),
+            Some(document) => graph_layout(ui, Some(document)),
+            None => {
+                welcomed = egui::CentralPanel::default()
+                    .show(ui, |ui| welcome::show(ui, self.recent.paths()))
+                    .inner;
+                None
+            }
         };
 
         if let Some(document) = &mut self.document
@@ -569,8 +646,12 @@ impl eframe::App for CodeAtlasApp {
             ui.ctx().request_repaint();
         }
 
-        if toolbar.open_requested {
+        if toolbar.open_requested || welcomed.open_requested || open_key {
             self.pick_file();
+        }
+        if let Some(path) = toolbar.recent.or(welcomed.recent) {
+            self.open(path);
+            ui.ctx().request_repaint();
         }
         if toolbar.reload_requested || reload_offered || reload_key {
             self.reload();
@@ -585,23 +666,35 @@ impl CodeAtlasApp {
         if !self.settings_open {
             return;
         }
-        let scale = self.settings.interface_scale;
-        let light = self.settings.light;
-        let language = self.settings.language;
-        if !settings::show(ctx, &mut self.settings_open, &mut self.settings) {
+        let before = self.settings;
+        let response = settings::show(
+            ctx,
+            &mut self.settings_open,
+            &mut self.settings_page,
+            &mut self.settings,
+            self.recent.paths().len(),
+        );
+        let forget = before.remember_recent && !self.settings.remember_recent;
+        if response.clear_recent || forget {
+            self.recent.clear();
+            self.save_recent();
+        }
+        if !response.changed {
             return;
         }
-        if self.settings.language != language {
-            i18n::set(self.settings.language);
+        let now = self.settings;
+        if now.language != before.language {
+            i18n::set(now.language);
             if let Some(document) = &mut self.document {
                 document.translate();
             }
         }
-        if self.settings.light != light {
-            theme::apply(ctx, self.settings.light);
+        if (now.theme, now.accent) != (before.theme, before.accent) {
+            theme::apply(ctx, now.theme, now.accent);
         }
-        if self.settings.interface_scale != scale {
-            ctx.set_zoom_factor(self.settings.interface_scale);
+        graph::set_color_safe(now.color_safe);
+        if now.interface_scale != before.interface_scale {
+            ctx.set_zoom_factor(now.interface_scale);
         }
         if let Some(path) = &self.settings_path
             && let Err(error) = self.settings.save(path)
@@ -770,10 +863,37 @@ mod tests {
     }
 
     #[test]
+    fn files_over_the_limit_are_refused_and_recent_ones_are_kept() {
+        let path = std::env::temp_dir().join(format!("codeatlas-big{}.js", std::process::id()));
+        fs::write(
+            &path,
+            format!("function a() {{}}\n//{}\n", "x".repeat(2 << 20)),
+        )
+        .unwrap();
+        let mut app = CodeAtlasApp::default();
+        app.open(path.clone());
+        settle(&mut app);
+        assert!(app.document.is_some(), "the default limit allows it");
+
+        let mut app = CodeAtlasApp::default();
+        app.settings.max_file_mb = 2;
+        app.open(path.clone());
+        settle(&mut app);
+        assert!(app.document.is_none() && app.error.is_some());
+        assert!(app.recent.paths().is_empty(), "a failed file is not recent");
+
+        app.settings.max_file_mb = 0;
+        app.open(path.clone());
+        settle(&mut app);
+        assert_eq!(app.recent.paths(), std::slice::from_ref(&path));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn dismissing_a_change_waits_for_the_next_one() {
         let path = std::env::temp_dir().join(format!("codeatlas-d{}.js", std::process::id()));
         fs::write(&path, "function a() {}\n").unwrap();
-        let mut document = Document::open(path.clone()).unwrap();
+        let mut document = Document::open(path.clone(), 0).unwrap();
         fs::write(&path, "function a() { a(); }\n").unwrap();
         document.check_file();
         document.dismiss_change();
@@ -790,7 +910,7 @@ mod tests {
             "function reload() {}\nfunction load() { console.load(); }\n",
         )
         .unwrap();
-        let mut document = Document::open(path.clone()).unwrap();
+        let mut document = Document::open(path.clone(), 0).unwrap();
         fs::remove_file(path).unwrap();
         let names = |document: &Document| -> Vec<String> {
             document

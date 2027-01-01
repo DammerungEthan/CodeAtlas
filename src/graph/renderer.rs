@@ -1,6 +1,9 @@
 //! Interactive drawing of the code graph with `egui::Painter`.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -19,8 +22,6 @@ const NODE_SIZE: Vec2 = vec2(190.0, 40.0);
 const ZOOM_RANGE: (f32, f32) = (0.1, 3.0);
 const MAX_LABEL: usize = 24;
 
-/// Text on a node, whose fill is dark in both themes.
-const NODE_TEXT: Color32 = Color32::from_gray(240);
 const INCOMING: Color32 = Color32::from_rgb(200, 130, 255);
 const OUTGOING: Color32 = Color32::from_rgb(80, 220, 220);
 
@@ -44,14 +45,60 @@ pub enum ViewPreset {
 }
 
 pub fn edge_color(kind: EdgeKind, dark: bool) -> Color32 {
-    // The light shades would be too pale on a light background.
-    match kind {
-        EdgeKind::Call if !dark => Color32::from_rgb(35, 100, 200),
-        EdgeKind::DataFlow if !dark => Color32::from_rgb(190, 105, 0),
-        EdgeKind::Return if !dark => Color32::from_rgb(30, 135, 55),
-        EdgeKind::Call => Color32::from_rgb(100, 160, 255),
-        EdgeKind::DataFlow => Color32::from_rgb(255, 170, 70),
-        EdgeKind::Return => Color32::from_rgb(120, 210, 130),
+    let [r, g, b] = if COLOR_SAFE.load(Ordering::Relaxed) {
+        // Okabe and Ito's colors.
+        match (kind, dark) {
+            (EdgeKind::Call, true) => [86, 180, 233],
+            (EdgeKind::DataFlow, true) => [240, 228, 66],
+            (EdgeKind::Return, true) => [213, 94, 0],
+            (EdgeKind::Call, false) => [0, 114, 178],
+            (EdgeKind::DataFlow, false) => [160, 120, 0],
+            (EdgeKind::Return, false) => [204, 70, 20],
+        }
+    } else {
+        // The light shades would be too pale on a light background.
+        match (kind, dark) {
+            (EdgeKind::Call, true) => [100, 160, 255],
+            (EdgeKind::DataFlow, true) => [255, 170, 70],
+            (EdgeKind::Return, true) => [120, 210, 130],
+            (EdgeKind::Call, false) => [35, 100, 200],
+            (EdgeKind::DataFlow, false) => [190, 105, 0],
+            (EdgeKind::Return, false) => [30, 135, 55],
+        }
+    };
+    Color32::from_rgb(r, g, b)
+}
+
+static COLOR_SAFE: AtomicBool = AtomicBool::new(false);
+
+/// Chooses line colors that stay apart with any kind of color vision.
+pub fn set_color_safe(safe: bool) {
+    COLOR_SAFE.store(safe, Ordering::Relaxed);
+}
+
+/// How the reader likes the graph drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GraphStyle {
+    /// Multiplies the width of every line.
+    pub edge_width: f32,
+    pub straight_edges: bool,
+    /// Color left to what is unrelated to the selection, from 0 to 1.
+    pub fade: f32,
+    /// Multiplies the effect of the scroll wheel.
+    pub wheel: f32,
+    /// Show the key to the line colors.
+    pub legend: bool,
+}
+
+impl Default for GraphStyle {
+    fn default() -> Self {
+        Self {
+            edge_width: 1.0,
+            straight_edges: false,
+            fade: 0.35,
+            wheel: 1.0,
+            legend: true,
+        }
     }
 }
 
@@ -112,6 +159,9 @@ pub struct GraphView {
     pub floor: bool,
     pub selected: Option<NodeIndex>,
     pub filters: Filters,
+    pub style: GraphStyle,
+    /// Factor applied to the distances of the 2D layout.
+    spacing: f32,
 }
 
 impl GraphView {
@@ -146,6 +196,8 @@ impl GraphView {
             floor: true,
             selected: None,
             filters: Filters::default(),
+            style: GraphStyle::default(),
+            spacing: 1.0,
         }
     }
 
@@ -187,6 +239,20 @@ impl GraphView {
         self.fit3_requested = true;
     }
 
+    /// Spreads or gathers the 2D nodes, keeping what was dragged in place
+    /// relative to the rest.
+    pub fn set_spacing(&mut self, spacing: f32) {
+        if spacing == self.spacing {
+            return;
+        }
+        let ratio = spacing / self.spacing;
+        for position in &mut self.positions {
+            *position = (position.to_vec2() * ratio).to_pos2();
+        }
+        self.spacing = spacing;
+        self.fit_requested = true;
+    }
+
     /// Keeps the way the previous version of the file was being looked at.
     pub fn adopt(&mut self, old: &GraphView) {
         self.filters = old.filters;
@@ -221,7 +287,10 @@ impl GraphView {
             self.fit3_requested = true;
             return;
         }
-        self.positions = initial_positions(graph);
+        self.positions = initial_positions(graph)
+            .into_iter()
+            .map(|p| (p.to_vec2() * self.spacing).to_pos2())
+            .collect();
         self.zoom = 1.0;
         self.pan =
             bounds(self.positions.iter().copied()).map_or(Vec2::ZERO, |b| -b.center().to_vec2());
@@ -331,7 +400,8 @@ impl GraphView {
         }
 
         if let Some(pointer) = response.hover_pos() {
-            let factor = ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta().y * 0.002).exp());
+            let speed = 0.002 * self.style.wheel;
+            let factor = ui.input(|i| i.zoom_delta() * (i.smooth_scroll_delta().y * speed).exp());
             if factor != 1.0 {
                 // Keep the point under the cursor fixed while zooming.
                 let world = (pointer - rect.center() - self.pan) / self.zoom;
@@ -389,21 +459,36 @@ impl GraphView {
                 .is_some_and(|s| s == link.from || s == link.to);
             let mut color = edge_color(link.kind, ui.visuals().dark_mode);
             if self.selected.is_some() && !touches {
-                color = color.gamma_multiply(0.15);
+                color = color.gamma_multiply(self.style.fade * 0.45);
             }
             let width = if touches { 2.8 } else { 1.5 };
-            let stroke = Stroke::new((width * self.zoom).clamp(0.6, 5.0), color);
+            let width = width * self.style.edge_width;
+            let stroke = Stroke::new((width * self.zoom).clamp(0.6, 8.0), color);
 
-            let curve = edge_curve(
+            let mut curve = edge_curve(
                 self.positions[link.from.index()],
                 self.positions[link.to.index()],
                 link.kind,
             )
             .map(|p| self.to_screen(rect, p));
+            // A loop back to the same node has to stay round.
+            if self.style.straight_edges && link.from != link.to {
+                let [start, .., end] = curve;
+                curve = [
+                    start,
+                    start.lerp(end, 1.0 / 3.0),
+                    start.lerp(end, 2.0 / 3.0),
+                    end,
+                ];
+            }
             if !Rect::from_points(&curve).expand(10.0).intersects(rect) {
                 continue;
             }
-            let points = sample(curve);
+            let points = if self.style.straight_edges && link.from != link.to {
+                vec![curve[0], curve[3]]
+            } else {
+                sample(curve)
+            };
             if link.resolved {
                 painter.add(Shape::line(points, stroke));
             } else {
@@ -437,7 +522,8 @@ impl GraphView {
             let index = node.index();
             let selected = self.selected == Some(node);
             let related = incoming[index] || outgoing[index];
-            let (fill, border) = category_colors(info.category);
+            let dark = visuals.dark_mode;
+            let (fill, accent) = category_colors(info.category, dark);
             let border = if selected {
                 Stroke::new(3.0, visuals.strong_text_color())
             } else if incoming[index] {
@@ -445,19 +531,27 @@ impl GraphView {
             } else if outgoing[index] {
                 Stroke::new(2.5, OUTGOING)
             } else {
-                Stroke::new(1.0, border)
+                Stroke::new(1.0, accent.gamma_multiply(0.55))
             };
             let faded = self.selected.is_some() && !selected && !related;
             let dim = |color: Color32| {
                 if faded {
-                    color.gamma_multiply(0.35)
+                    color.gamma_multiply(self.style.fade)
                 } else {
                     color
                 }
             };
-            let corner = CornerRadius::same((6.0 * self.zoom).min(20.0) as u8);
+            let corner = CornerRadius::same((9.0 * self.zoom).min(24.0) as u8);
             painter.rect_filled(area, corner, visuals.panel_fill);
             painter.rect_filled(area, corner, dim(fill));
+            // A band of the category color, readable even when zoomed out.
+            let band = Rect::from_min_size(area.min, vec2(6.0 * self.zoom, area.height()));
+            let left = CornerRadius {
+                ne: 0,
+                se: 0,
+                ..corner
+            };
+            painter.rect_filled(band, left, dim(accent));
             let border = Stroke::new(border.width, dim(border.color));
             painter.rect_stroke(area, corner, border, StrokeKind::Inside);
             // Text below this size is unreadable noise.
@@ -467,33 +561,83 @@ impl GraphView {
                     Align2::CENTER_CENTER,
                     label(&info.name),
                     FontId::monospace(font_size),
-                    dim(NODE_TEXT),
+                    dim(node_text(dark)),
                 );
             }
+        }
+        if self.style.legend {
+            let corner = rect.left_bottom() + vec2(10.0, -10.0);
+            paint_legend(&painter, corner, Align2::LEFT_BOTTOM, visuals);
         }
     }
 }
 
-/// Fill and border colors of a node.
-pub fn category_colors(category: NodeCategory) -> (Color32, Color32) {
-    match category {
-        NodeCategory::Function => (
-            Color32::from_rgb(36, 52, 78),
-            Color32::from_rgb(90, 125, 180),
-        ),
-        NodeCategory::Method => (
-            Color32::from_rgb(58, 42, 78),
-            Color32::from_rgb(140, 105, 180),
-        ),
-        NodeCategory::Macro => (
-            Color32::from_rgb(76, 60, 30),
-            Color32::from_rgb(180, 145, 80),
-        ),
-        NodeCategory::EntryPoint => (
-            Color32::from_rgb(34, 68, 52),
-            Color32::from_rgb(90, 165, 125),
-        ),
-        NodeCategory::External => (Color32::from_rgb(42, 42, 42), Color32::from_gray(110)),
+/// Fill and accent colors of a node.
+pub fn category_colors(category: NodeCategory, dark: bool) -> (Color32, Color32) {
+    let (fill, accent) = match category {
+        NodeCategory::Function if dark => ([33, 48, 74], [96, 146, 224]),
+        NodeCategory::Method if dark => ([54, 40, 76], [166, 122, 220]),
+        NodeCategory::Macro if dark => ([70, 55, 28], [208, 164, 84]),
+        NodeCategory::EntryPoint if dark => ([30, 64, 50], [92, 186, 136]),
+        NodeCategory::External if dark => ([40, 42, 48], [118, 124, 136]),
+        NodeCategory::Function => ([222, 234, 253], [52, 104, 192]),
+        NodeCategory::Method => ([237, 228, 251], [124, 78, 184]),
+        NodeCategory::Macro => ([251, 239, 214], [164, 118, 30]),
+        NodeCategory::EntryPoint => ([217, 242, 229], [34, 134, 88]),
+        NodeCategory::External => ([235, 236, 240], [118, 122, 134]),
+    };
+    let color = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+    (color(fill), color(accent))
+}
+
+/// Text on a node.
+pub fn node_text(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_gray(240)
+    } else {
+        Color32::from_rgb(24, 30, 42)
+    }
+}
+
+/// The key to the lines, in a small panel anchored at `corner`.
+fn paint_legend(painter: &egui::Painter, corner: Pos2, anchor: Align2, visuals: &egui::Visuals) {
+    let tr = crate::i18n::tr;
+    let entries = [
+        (Some(EdgeKind::Call), tr("call", "llamada")),
+        (Some(EdgeKind::DataFlow), tr("data", "dato")),
+        (Some(EdgeKind::Return), tr("return", "retorno")),
+        (None, tr("not certain", "no segura")),
+    ];
+    let font = FontId::proportional(12.0);
+    let text = visuals.weak_text_color();
+    let galleys =
+        entries.map(|(_, name)| painter.layout_no_wrap(name.to_owned(), font.clone(), text));
+    let width: f32 = galleys.iter().map(|g| g.size().x + 38.0).sum();
+    let area = anchor.anchor_size(corner, vec2(width + 8.0, 24.0));
+    painter.rect(
+        area,
+        CornerRadius::same(8),
+        visuals.window_fill,
+        visuals.window_stroke,
+        StrokeKind::Inside,
+    );
+    let mut x = area.left() + 10.0;
+    let middle = area.center().y;
+    for ((kind, _), galley) in entries.into_iter().zip(galleys) {
+        let line = [pos2(x, middle), pos2(x + 18.0, middle)];
+        match kind {
+            Some(kind) => {
+                let color = edge_color(kind, visuals.dark_mode);
+                painter.line_segment(line, Stroke::new(2.5, color));
+            }
+            None => {
+                let stroke = Stroke::new(2.0, text);
+                painter.extend(Shape::dashed_line(&line, stroke, 5.0, 3.0));
+            }
+        }
+        let size = galley.size();
+        painter.galley(pos2(x + 23.0, middle - size.y / 2.0), galley, text);
+        x += size.x + 38.0;
     }
 }
 

@@ -8,4 +8,5 @@ pub mod settings;
 pub mod sidebar;
 pub mod theme;
 pub mod toolbar;
+pub mod welcome;
 pub mod zoom;

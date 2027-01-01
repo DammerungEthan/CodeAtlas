@@ -470,6 +470,10 @@ Work sequentially.
 - Prepare Windows build instructions.
 - Complete documentation.
 
+### LATER PHASES
+
+Phases 8 and later are proposed in the Roadmap of `AGENTS.md`. Read it only when planning or starting one.
+
 Do not implement every phase simultaneously.
 
 ## 14. CLAUDE CODE TOKEN EFFICIENCY

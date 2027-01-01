@@ -3,18 +3,32 @@
 use std::path::PathBuf;
 
 use codeatlas::{
-    analyzer::{self, Analysis},
-    graph::{self, CodeGraph, GraphView},
+    analyzer::{self, Analysis, SourceLocation},
+    graph::{self, CodeGraph, GraphView, petgraph::graph::NodeIndex},
     services::file_loader,
 };
 use eframe::egui;
 
-use crate::ui::{graph_panel, inspector, sidebar, theme, toolbar};
+use crate::{
+    editor::source_view::SourceView,
+    ui::{graph_panel, inspector, sidebar, theme, toolbar},
+};
+
+/// A request from a panel to navigate elsewhere.
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    /// Show these lines in the source panel.
+    Reveal(SourceLocation),
+    /// Select a node in the graph and show its source.
+    Select(NodeIndex),
+    /// The selection changed in the graph; follow it in the source.
+    FollowSelection,
+}
 
 /// A loaded file with its analysis, computed once when the file is opened.
 pub struct Document {
     pub path: PathBuf,
-    pub lines: Vec<String>,
+    pub source: SourceView,
     pub analysis: Analysis,
     pub graph: CodeGraph,
     pub view: GraphView,
@@ -23,18 +37,36 @@ pub struct Document {
 impl Document {
     fn open(path: PathBuf) -> Result<Self, String> {
         let fail = |error: &dyn std::error::Error| format!("{}: {error}", path.display());
-        let source = file_loader::load(&path).map_err(|e| fail(&e))?;
-        let analysis = analyzer::analyze(&source).map_err(|e| fail(&e))?;
-        let lines = source.lines().map(str::to_owned).collect();
+        let text = file_loader::load(&path).map_err(|e| fail(&e))?;
+        let analysis = analyzer::analyze(&text).map_err(|e| fail(&e))?;
         let graph = graph::build(&analysis);
         let view = GraphView::new(&graph);
+        let source = SourceView::new(&text);
         Ok(Self {
             path,
-            lines,
+            source,
             analysis,
             graph,
             view,
         })
+    }
+
+    fn perform(&mut self, action: Action) {
+        match action {
+            Action::Reveal(location) => {
+                self.source.reveal(location.start_line, location.end_line);
+            }
+            Action::Select(node) => {
+                self.view.selected = Some(node);
+                self.perform(Action::FollowSelection);
+            }
+            Action::FollowSelection => {
+                match self.view.selected.and_then(|n| self.graph[n].location) {
+                    Some(location) => self.perform(Action::Reveal(location)),
+                    None => self.source.clear_highlight(),
+                }
+            }
+        }
     }
 }
 
@@ -78,19 +110,30 @@ impl eframe::App for CodeAtlasApp {
             })
             .inner;
 
-        egui::Panel::bottom("inspector")
+        let action = egui::Panel::bottom("inspector")
             .resizable(true)
-            .default_size(160.0)
-            .size_range(80.0..=400.0)
-            .show(ui, inspector::show);
+            .default_size(220.0)
+            .size_range(80.0..=500.0)
+            .show(ui, |ui| inspector::show(ui, self.document.as_ref()))
+            .inner;
 
         egui::Panel::left("source")
             .resizable(true)
-            .default_size(480.0)
+            .default_size(440.0)
             .size_range(240.0..=900.0)
-            .show(ui, |ui| sidebar::show(ui, self.document.as_ref()));
+            .show(ui, |ui| sidebar::show(ui, self.document.as_mut()));
 
-        egui::CentralPanel::default().show(ui, |ui| graph_panel::show(ui, self.document.as_mut()));
+        let graph_action = egui::CentralPanel::default()
+            .show(ui, |ui| graph_panel::show(ui, self.document.as_mut()))
+            .inner;
+
+        if let Some(document) = &mut self.document
+            && let Some(action) = graph_action.or(action)
+        {
+            document.perform(action);
+            // The source panel was already drawn this frame.
+            ui.ctx().request_repaint();
+        }
 
         if open_requested {
             self.pick_file();

@@ -1,1 +1,4 @@
-//! Source view and syntax highlighting (phase 6).
+//! Source view and syntax highlighting.
+
+pub mod source_view;
+mod syntax;

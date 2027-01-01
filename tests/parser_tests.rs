@@ -132,3 +132,14 @@ fn loader_reports_failures() {
 fn loader_strips_byte_order_mark() {
     assert_eq!(load(&fixture("bom.js")).unwrap(), "f();\n");
 }
+
+#[test]
+fn empty_and_invalid_files_load_and_analyze() {
+    let empty = analyze(&load(&fixture("empty.js")).unwrap()).unwrap();
+    assert!(empty.functions.is_empty() && empty.calls.is_empty());
+
+    let invalid = analyze(&load(&fixture("invalid.js")).unwrap()).unwrap();
+    assert_eq!(invalid.syntax_issues[0].location.start_line, 7);
+    assert!(find(&invalid, "main").partial);
+    assert!(!find(&invalid, "ok").partial);
+}

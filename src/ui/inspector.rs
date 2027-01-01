@@ -1,9 +1,160 @@
 //! Bottom panel: details of the selected node.
 
+use codeatlas::graph::{
+    EdgeKind, NodeCategory, edge_color,
+    petgraph::{Direction, graph::NodeIndex, visit::EdgeRef},
+};
 use eframe::egui;
 
-pub fn show(ui: &mut egui::Ui) {
-    ui.heading("Inspector");
-    ui.weak("No node selected.");
-    ui.take_available_space();
+use crate::app::{Action, Document};
+
+pub fn show(ui: &mut egui::Ui, document: Option<&Document>) -> Option<Action> {
+    let selected = document.and_then(|d| d.view.selected.map(|node| (d, node)));
+    let Some((document, node)) = selected else {
+        ui.heading("Inspector");
+        ui.weak("Select a node in the graph to see its details.");
+        ui.take_available_space();
+        return None;
+    };
+    let info = &document.graph[node];
+    let mut action = None;
+
+    ui.horizontal(|ui| {
+        ui.heading(&info.name);
+        ui.weak(info.category.to_string());
+        if info.partial {
+            ui.colored_label(ui.visuals().warn_fg_color, "partial: syntax errors");
+        }
+        if let Some(location) = info.location {
+            let text = format!("lines {}–{}", location.start_line, location.end_line);
+            if ui.link(text).on_hover_text("Go to source").clicked() {
+                action = Some(Action::Reveal(location));
+            }
+        }
+    });
+
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        // A new selection starts scrolled to the top.
+        .id_salt(node)
+        .show(ui, |ui| {
+            if info.category == NodeCategory::External {
+                ui.weak("Not resolved to a function in this file.");
+            }
+            ui.columns(3, |columns| {
+                signature(&mut columns[0], document, node, &mut action);
+                relations(
+                    &mut columns[1],
+                    document,
+                    node,
+                    Direction::Incoming,
+                    &mut action,
+                );
+                relations(
+                    &mut columns[2],
+                    document,
+                    node,
+                    Direction::Outgoing,
+                    &mut action,
+                );
+            });
+        });
+    action
+}
+
+/// Parameters and returned expressions.
+fn signature(ui: &mut egui::Ui, document: &Document, node: NodeIndex, action: &mut Option<Action>) {
+    // Function nodes share their index with the analysis.
+    let Some(function) = document.analysis.functions.get(node.index()) else {
+        return;
+    };
+    ui.strong("Parameters");
+    if function.parameters.is_empty() {
+        ui.weak("none");
+    } else {
+        ui.monospace(function.parameters.join(", "));
+    }
+    for parameter in &function.parameter_uses {
+        let uses = if parameter.lines.is_empty() {
+            "not used".to_owned()
+        } else {
+            let lines: Vec<_> = parameter.lines.iter().map(ToString::to_string).collect();
+            format!("used on line {}", lines.join(", "))
+        };
+        ui.weak(format!("{}: {uses}", parameter.name));
+    }
+
+    ui.add_space(6.0);
+    ui.strong("Returns");
+    if function.returns.is_empty() {
+        ui.weak("no returned value");
+    }
+    for returned in &function.returns {
+        ui.horizontal_wrapped(|ui| {
+            if line_link(ui, returned.location.start_line) {
+                *action = Some(Action::Reveal(returned.location));
+            }
+            ui.monospace(&returned.summary);
+        });
+    }
+}
+
+/// Edges entering or leaving the node, grouped by kind.
+fn relations(
+    ui: &mut egui::Ui,
+    document: &Document,
+    node: NodeIndex,
+    direction: Direction,
+    action: &mut Option<Action>,
+) {
+    let incoming = direction == Direction::Incoming;
+    let titles = if incoming {
+        ["Incoming calls", "Incoming data", "Returned to this node"]
+    } else {
+        ["Outgoing calls", "Outgoing data", "Returns to callers"]
+    };
+    let kinds = [EdgeKind::Call, EdgeKind::DataFlow, EdgeKind::Return];
+    for (kind, title) in kinds.into_iter().zip(titles) {
+        let mut edges: Vec<_> = document
+            .graph
+            .edges_directed(node, direction)
+            .filter(|e| e.weight().kind == kind)
+            .collect();
+        edges.sort_by_key(|e| {
+            let location = e.weight().location;
+            (location.start_line, location.start_column)
+        });
+
+        ui.colored_label(edge_color(kind), title);
+        if edges.is_empty() {
+            ui.weak("none");
+        }
+        for edge in edges {
+            let other = if incoming {
+                edge.source()
+            } else {
+                edge.target()
+            };
+            let weight = edge.weight();
+            ui.horizontal_wrapped(|ui| {
+                if line_link(ui, weight.location.start_line) {
+                    *action = Some(Action::Reveal(weight.location));
+                }
+                if ui.link(&document.graph[other].name).clicked() {
+                    *action = Some(Action::Select(other));
+                }
+                if let Some(variable) = &weight.variable {
+                    ui.monospace(variable);
+                }
+                ui.weak(weight.confidence.to_string());
+            });
+        }
+        ui.add_space(6.0);
+    }
+}
+
+fn line_link(ui: &mut egui::Ui, line: usize) -> bool {
+    ui.small_button(format!("L{line}"))
+        .on_hover_text("Go to source")
+        .clicked()
 }

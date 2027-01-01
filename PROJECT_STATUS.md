@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.3.0 (prepared, not published).
+**Current phase:** Phase 7 (Release) complete. Version 0.3.0.
 
 ## Completed
 
@@ -24,7 +24,6 @@
 - Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
 ## Pending
-- Push and tag 0.3.0.
 - Manual interface test on Windows, including where settings are saved.
 - Release binaries are unsigned.
 - AppImage tried only on Debian 13; other distributions are untested.

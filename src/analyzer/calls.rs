@@ -731,6 +731,18 @@ impl<'s> Collector<'s> {
                 {
                     return unknown(Some(label));
                 }
+                // A Python class does not exist before its definition runs.
+                if self.language == Language::Python
+                    && found.is_some_and(|(scope, _)| {
+                        scope == call.scope
+                            && self
+                                .python_definitions
+                                .get(&(scope, object.clone()))
+                                .is_some_and(|&end| call.position < end)
+                    })
+                {
+                    return unknown(Some(label));
+                }
                 match found.map(|(_, binding)| binding) {
                     Some(Binding::Object(node)) => member(node, property, false, label),
                     Some(Binding::Class(node)) => member(node, property, true, label),

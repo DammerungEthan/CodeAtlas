@@ -389,3 +389,48 @@ fn nested_class_patterns_bind_only_capture_names() {
         .unwrap();
     assert!(matches!(call.target, CallTarget::Unknown(_)));
 }
+
+#[test]
+fn class_members_are_not_resolved_before_the_class_exists() {
+    let result = analyze("C.m()\nclass C:\n    def m(self): pass\nC.m()\n");
+    assert!(matches!(result.calls[0].target, CallTarget::Unknown(_)));
+    assert_eq!(
+        result.calls[1].target,
+        CallTarget::Local(id(&result, "C.m"))
+    );
+}
+
+#[test]
+fn reading_through_global_does_not_reassign() {
+    for source in [
+        "def save(): pass\ndef a():\n    global save\n    save()\nsave()\n",
+        "def save(): pass\nglobal save\nsave()\n",
+    ] {
+        let result = analyze(source);
+        assert!(result.syntax_issues.is_empty());
+        assert!(
+            result
+                .calls
+                .iter()
+                .all(|c| c.confidence == Confidence::Resolved),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn writing_through_global_removes_certainty() {
+    for write in [
+        "save = other",
+        "from other import save",
+        "import save",
+        "del save",
+        "for save in items: pass",
+    ] {
+        let source = format!("def save(): pass\ndef a():\n    global save\n    {write}\nsave()\n");
+        let result = analyze(&source);
+        assert!(result.syntax_issues.is_empty(), "{write}");
+        let call = result.calls.last().unwrap();
+        assert_ne!(call.confidence, Confidence::Resolved, "{write}");
+    }
+}

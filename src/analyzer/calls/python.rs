@@ -34,6 +34,8 @@ impl Collector<'_> {
                     if self.python_redirected(scope, &label) {
                         self.assignments.push((scope, label, None));
                     } else {
+                        self.python_definitions
+                            .insert((scope, label.clone()), node.end_byte());
                         self.declare(scope, label, Binding::Class(node.id()));
                     }
                 }
@@ -136,6 +138,10 @@ impl Collector<'_> {
                 {
                     self.written_nodes.insert(name.id());
                     let label = self.text(name);
+                    // At module level `global` has no effect.
+                    if node.kind() == "global_statement" && scope == super::ROOT {
+                        continue;
+                    }
                     let redirect = if node.kind() == "global_statement" {
                         PythonRedirect::Global
                     } else {
@@ -144,9 +150,7 @@ impl Collector<'_> {
                     self.python_redirects
                         .entry(scope)
                         .or_default()
-                        .insert(label.clone(), redirect);
-                    // Resolve the destination after the entire file has been collected.
-                    self.assignments.push((scope, label, None));
+                        .insert(label, redirect);
                 }
             }
             "import_statement" | "import_from_statement" => {
@@ -171,7 +175,12 @@ impl Collector<'_> {
                     };
                     if let Some(binding) = binding {
                         self.written_nodes.insert(binding.id());
-                        self.declare(scope, self.text(binding), Binding::Import);
+                        let label = self.text(binding);
+                        if self.python_redirected(scope, &label) {
+                            self.assignments.push((scope, label, None));
+                        } else {
+                            self.declare(scope, label, Binding::Import);
+                        }
                     }
                 }
             }

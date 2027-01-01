@@ -5,7 +5,9 @@
 ## Completed
 
 - Analysis runs on its own thread, with a notice and a Cancel button when it is slow.
-- Each language implements one `Frontend` trait.- File loading with native dialog and error messages.
+- Each language implements one `Frontend` trait.
+- Roadmap phase 8 (`AGENTS.md`) done. Accuracy of call resolution on `tests/corpus/` (precision / recall): C++ 100% / 93%, JavaScript 100% / 67%, Python 100% / 67%. The corpus is small and written for this; it is not a measure of real-world code. Data flow is not measured.
+- File loading with native dialog and error messages.
 - C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, container elements, overloads by argument count or exact type and limited data flow.
 - Light theme.
 - English and Spanish interface (`src/i18n.rs`) and an About window.
@@ -30,7 +32,9 @@
 - Drag and drop does not work on Wayland, and has not been tried by hand on X11 or Windows.
 See the README. Additional implementation limits:
 
-- Cancelling discards the result; the abandoned analysis still runs until it ends.- Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
+- Calls through an alias or function pointer, `super` calls and methods called on an instance (JavaScript, Python) are mostly left unresolved.
+- Cancelling discards the result; the abandoned analysis still runs until it ends.
+- Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
 - C++: no full preprocessor and only local headers; see the README for what is not resolved.
 - Columns are counted in bytes.
 - The 3D view takes about 23 ms per frame with 2000 functions.
@@ -49,4 +53,4 @@ See the README. Additional implementation limits:
 - Manual: light theme in 2D, 3D and the gallery; a two-file project with a header, a macro and a missing include.
 
 ## Next task
-Try C++, the 3D and the function views on real files and record what is hard to read.
+Roadmap phase 9: explain why a relationship is partial, then impact of a function.

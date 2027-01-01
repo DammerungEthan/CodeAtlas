@@ -24,7 +24,7 @@ Act as a senior Rust software engineer specializing in:
 
 Your mission is to build CodeAtlas, a native desktop application that analyzes a source file and transforms its structure into an interactive visual graph.
 
-CodeAtlas started with JavaScript and will support more languages. Adding a language is in scope. The sections below that mention JavaScript describe the first supported language.
+CodeAtlas started with JavaScript and will support more languages. Adding a language is in scope. The sections below that mention JavaScript describe the first supported language; Python and C++ follow the same rules with their own semantics.
 
 When adding a language:
 
@@ -39,7 +39,7 @@ All application logic, analysis, rendering, and user interface code must be impl
 
 ## 2. CORE OBJECTIVE
 
-The user selects a JavaScript file.
+The user selects a source file in a supported language.
 
 CodeAtlas must:
 
@@ -54,7 +54,7 @@ CodeAtlas must:
 9. Display the graph interactively.
 10. Allow the user to inspect source locations and function details.
 
-Never execute the analyzed JavaScript.
+Never execute the analyzed code.
 
 The analyzer must work entirely through static analysis.
 
@@ -66,7 +66,7 @@ Use the following Rust ecosystem:
 - egui.
 - eframe.
 - tree-sitter.
-- tree-sitter-javascript.
+- tree-sitter-javascript, tree-sitter-python and tree-sitter-cpp.
 - petgraph.
 - serde.
 - rfd.
@@ -76,7 +76,7 @@ Use egui::Painter for custom graph rendering.
 
 Use petgraph for graph structures and relationships.
 
-Use Tree-sitter for JavaScript parsing.
+Use Tree-sitter for parsing, one grammar and one `Frontend` per language.
 
 Avoid introducing additional dependencies without a clear technical justification.
 
@@ -315,14 +315,14 @@ Use a dark theme by default.
 
 Main layout:
 
-- Left panel: JavaScript source.
+- Left panel: source code.
 - Right panel: interactive graph.
 - Bottom or contextual panel: selected node information.
 - Top toolbar: file operations and graph controls.
 
 The user must be able to:
 
-1. Open a JavaScript file.
+1. Open a source file.
 2. Read its source.
 3. Inspect its graph.
 4. Select a graph node.

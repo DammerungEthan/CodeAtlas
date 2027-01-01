@@ -160,6 +160,8 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `parser_tests.rs` | Functions, parameters, locations and file loading |
 | `graph_tests.rs` | Calls, scoping and graph layout |
 | `data_flow_tests.rs` | Data flow and returns |
+| `accuracy_tests.rs` | Precision and recall on the annotated programs in `corpus/` |
+| `robustness_tests.rs` | Damaged input: nothing may crash |
 | `fixtures/example.py` | Python example |
 | `fixtures/functions.js` | Every supported way of declaring a function |
 | `fixtures/calls.js` | Small example of calls and data |

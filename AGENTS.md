@@ -38,6 +38,8 @@ CI runs formatting, clippy, tests and a release build on Linux and Windows. All 
 - Walk syntax trees iteratively: deeply nested input must not overflow the stack. `TreeCursor::depth` is linear, so track depth yourself.
 - Every text the user sees goes through `tr` or `trf!` with its English and Spanish versions.
 - Add no dependency without a clear technical reason.
+- A language plugs in through `analyzer::frontend::Frontend`; shared code does not check which language it is reading.
+- Resolution changes must keep `tests/accuracy_tests.rs` passing; add the case to `tests/corpus/`.
 - A change in analysis behavior needs a test. Compiling is not verification; for interface changes, run the app.
 - Code, comments and the README are in English. Keep `docs/OVERVIEW.md` and `docs/OVERVIEW.es.md` in step when files change.
 - Update `PROJECT_STATUS.md` when behavior or limitations change. Do not claim anything untested.

@@ -160,6 +160,8 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `parser_tests.rs` | Funciones, parámetros, posiciones y carga de archivos |
 | `graph_tests.rs` | Llamadas, ámbitos y disposición del grafo |
 | `data_flow_tests.rs` | Flujo de datos y retornos |
+| `accuracy_tests.rs` | Precisión y cobertura sobre los programas anotados de `corpus/` |
+| `robustness_tests.rs` | Entradas dañadas: nada debe fallar |
 | `fixtures/example.py` | Ejemplo de Python |
 | `fixtures/functions.js` | Todas las formas de declarar funciones |
 | `fixtures/calls.js` | Ejemplo pequeño de llamadas y datos |

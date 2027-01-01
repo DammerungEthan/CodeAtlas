@@ -1,6 +1,7 @@
 //! Top toolbar: file operations, view mode and graph controls.
 
 use codeatlas::graph::{EdgeKind, ViewPreset, edge_color};
+use codeatlas::{i18n::tr, trf};
 use eframe::egui;
 
 use crate::app::{Action, Document, ViewMode, find_id};
@@ -10,6 +11,7 @@ pub struct ToolbarResponse {
     pub open_requested: bool,
     pub reload_requested: bool,
     pub settings_requested: bool,
+    pub about_requested: bool,
     pub action: Option<Action>,
 }
 
@@ -22,18 +24,22 @@ pub fn show(
     ui.horizontal_wrapped(|ui| {
         ui.strong("CodeAtlas");
         ui.separator();
-        response.open_requested = ui.button("Open file…").clicked();
-        response.settings_requested = ui.button("Settings").clicked();
+        response.open_requested = ui.button(tr("Open file…", "Abrir archivo…")).clicked();
+        response.settings_requested = ui.button(tr("Settings", "Ajustes")).clicked();
+        response.about_requested = ui.button(tr("About", "Acerca de")).clicked();
         if let Some(document) = document {
             response.reload_requested = ui
-                .button("Reload")
-                .on_hover_text("Read the file again (F5)")
+                .button(tr("Reload", "Recargar"))
+                .on_hover_text(tr(
+                    "Read the file again (F5)",
+                    "Volver a leer el archivo (F5)",
+                ))
                 .clicked();
             ui.separator();
             for (mode, text) in [
-                (ViewMode::Flat, "2D graph"),
-                (ViewMode::Space, "3D graph"),
-                (ViewMode::Functions, "Functions"),
+                (ViewMode::Flat, tr("2D graph", "Grafo 2D")),
+                (ViewMode::Space, tr("3D graph", "Grafo 3D")),
+                (ViewMode::Functions, tr("Functions", "Funciones")),
             ] {
                 if ui.selectable_label(document.mode == mode, text).clicked() {
                     response.action = Some(Action::SetMode(mode));
@@ -53,14 +59,18 @@ pub fn show(
                     .iter()
                     .map(|(path, _)| path.display().to_string())
                     .collect();
-                ui.weak(format!("headers: {}", paths.len()))
+                ui.weak(trf!("headers: {}", "cabeceras: {}", paths.len()))
                     .on_hover_text(paths.join("\n"));
             }
             if !document.missing_headers.is_empty() {
                 let missing = document.missing_headers.join("\n");
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    format!("headers not found: {}", document.missing_headers.len()),
+                    trf!(
+                        "headers not found: {}",
+                        "cabeceras no encontradas: {}",
+                        document.missing_headers.len()
+                    ),
                 )
                 .on_hover_text(missing);
             }
@@ -78,7 +88,7 @@ fn search(ui: &mut egui::Ui, document: &mut Document, action: &mut Option<Action
     let field = ui.add(
         egui::TextEdit::singleline(&mut document.find)
             .id(find_id())
-            .hint_text("Find node (Ctrl+F)")
+            .hint_text(tr("Find node (Ctrl+F)", "Buscar nodo (Ctrl+F)"))
             .desired_width(150.0),
     );
     let matches = document.matches();
@@ -90,7 +100,7 @@ fn search(ui: &mut egui::Ui, document: &mut Document, action: &mut Option<Action
         }
     }
     if !document.find.trim().is_empty() && matches.is_empty() {
-        ui.weak("no match");
+        ui.weak(tr("no match", "sin resultados"));
     }
     if let Some(node) = chosen {
         *action = Some(Action::Focus(node));
@@ -100,16 +110,22 @@ fn search(ui: &mut egui::Ui, document: &mut Document, action: &mut Option<Action
 
 fn graph_controls(ui: &mut egui::Ui, document: &mut Document, action: &mut Option<Action>) {
     ui.separator();
-    if ui.button("Fit graph").clicked() {
+    if ui.button(tr("Fit graph", "Ajustar grafo")).clicked() {
         document.view.fit();
     }
-    if ui.button("Reset view").clicked() {
+    if ui.button(tr("Reset view", "Restablecer vista")).clicked() {
         document.view.reset(&document.graph);
     }
     let selected = document.view.selected.is_some();
     if ui
-        .add_enabled(selected, egui::Button::new("Focus selection"))
-        .on_hover_text("Move to the selected node and its neighbors (F)")
+        .add_enabled(
+            selected,
+            egui::Button::new(tr("Focus selection", "Centrar selección")),
+        )
+        .on_hover_text(tr(
+            "Move to the selected node and its neighbors (F)",
+            "Ir al nodo seleccionado y sus vecinos (F)",
+        ))
         .clicked()
     {
         *action = Some(Action::FocusSelection);
@@ -117,9 +133,9 @@ fn graph_controls(ui: &mut egui::Ui, document: &mut Document, action: &mut Optio
     if document.mode == ViewMode::Space {
         ui.separator();
         for (preset, text) in [
-            (ViewPreset::Angle, "Angle"),
-            (ViewPreset::Front, "Front"),
-            (ViewPreset::Above, "Above"),
+            (ViewPreset::Angle, tr("Angle", "Ángulo")),
+            (ViewPreset::Front, tr("Front", "Frente")),
+            (ViewPreset::Above, tr("Above", "Arriba")),
         ] {
             if ui.button(text).clicked() {
                 *action = Some(Action::Look(preset));
@@ -130,15 +146,26 @@ fn graph_controls(ui: &mut egui::Ui, document: &mut Document, action: &mut Optio
     let dark = ui.visuals().dark_mode;
     let filters = &mut document.view.filters;
     for (value, text, kind) in [
-        (&mut filters.calls, "Calls", EdgeKind::Call),
-        (&mut filters.data_flow, "Data flow", EdgeKind::DataFlow),
-        (&mut filters.returns, "Returns", EdgeKind::Return),
+        (&mut filters.calls, tr("Calls", "Llamadas"), EdgeKind::Call),
+        (
+            &mut filters.data_flow,
+            tr("Data flow", "Datos"),
+            EdgeKind::DataFlow,
+        ),
+        (
+            &mut filters.returns,
+            tr("Returns", "Retornos"),
+            EdgeKind::Return,
+        ),
     ] {
         ui.checkbox(
             value,
             egui::RichText::new(text).color(edge_color(kind, dark)),
         );
     }
-    ui.checkbox(&mut filters.external, "External");
-    ui.weak("dashed = not fully resolved");
+    ui.checkbox(&mut filters.external, tr("External", "Externos"));
+    ui.weak(tr(
+        "dashed = not fully resolved",
+        "discontinua = no resuelta del todo",
+    ));
 }

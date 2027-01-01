@@ -6,6 +6,7 @@
 - File loading with native dialog and error messages.
 - C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, container elements, overloads by argument count or exact type and limited data flow.
 - Light theme.
+- English and Spanish interface (`src/i18n.rs`) and an About window.
 - Settings window, saved to `codeatlas/settings.conf` in the system configuration folder.
 - JavaScript and Python parsing, function extraction, calls and limited data flow.
 - Tree-sitter extraction of functions, parameters, returns, source locations and syntax errors.

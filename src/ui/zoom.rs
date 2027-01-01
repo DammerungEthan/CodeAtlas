@@ -1,5 +1,6 @@
 //! Independent zoom of each panel's contents.
 
+use codeatlas::i18n::tr;
 use eframe::egui;
 
 const STEP: f32 = 1.15;
@@ -40,7 +41,7 @@ pub fn buttons(ui: &mut egui::Ui, factor: &mut f32) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if ui
             .small_button(" + ")
-            .on_hover_text("Zoom in this panel")
+            .on_hover_text(tr("Zoom in this panel", "Acercar este panel"))
             .clicked()
         {
             *factor = step(*factor, true);
@@ -48,14 +49,14 @@ pub fn buttons(ui: &mut egui::Ui, factor: &mut f32) {
         let percent = format!("{:.0}%", *factor * 100.0);
         if ui
             .small_button(percent)
-            .on_hover_text("Back to 100%")
+            .on_hover_text(tr("Back to 100%", "Volver al 100 %"))
             .clicked()
         {
             *factor = 1.0;
         }
         if ui
             .small_button(" - ")
-            .on_hover_text("Zoom out this panel")
+            .on_hover_text(tr("Zoom out this panel", "Alejar este panel"))
             .clicked()
         {
             *factor = step(*factor, false);

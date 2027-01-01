@@ -42,7 +42,7 @@ pub fn build(analysis: &Analysis) -> CodeGraph {
         let source = match call.caller {
             Some(id) => NodeIndex::new(id),
             None => *entry.get_or_insert_with(|| {
-                graph.add_node(placeholder("(top level)", NodeCategory::EntryPoint))
+                graph.add_node(placeholder(top_level_name(), NodeCategory::EntryPoint))
             }),
         };
         let target = match &call.target {
@@ -107,4 +107,9 @@ fn placeholder(name: &str, category: NodeCategory) -> Node {
         location: None,
         partial: false,
     }
+}
+
+/// The name of the node that stands for code outside any function.
+pub fn top_level_name() -> &'static str {
+    crate::i18n::tr("(top level)", "(nivel superior)")
 }

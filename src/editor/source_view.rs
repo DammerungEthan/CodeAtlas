@@ -1,6 +1,6 @@
 //! Read-only source listing with navigation to a range of lines.
 
-use codeatlas::analyzer::Language;
+use codeatlas::{analyzer::Language, i18n::tr};
 use eframe::egui::{self, Color32, text::LayoutJob};
 
 use super::syntax;
@@ -85,7 +85,7 @@ impl SourceView {
 
     pub fn show(&mut self, ui: &mut egui::Ui, zoom: f32) {
         if self.lines.is_empty() {
-            ui.weak("The file is empty.");
+            ui.weak(tr("The file is empty.", "El archivo está vacío."));
             ui.take_available_space();
             return;
         }

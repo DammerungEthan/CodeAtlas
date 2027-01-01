@@ -7,7 +7,7 @@ mod neighborhood;
 mod renderer;
 mod space;
 
-pub use builder::build;
+pub use builder::{build, top_level_name};
 pub use layout::layout;
 pub use model::{CodeGraph, Edge, EdgeKind, Node, NodeCategory};
 pub use neighborhood::{Neighbor, neighbors};

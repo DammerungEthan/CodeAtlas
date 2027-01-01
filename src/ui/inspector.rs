@@ -4,6 +4,7 @@ use codeatlas::graph::{
     EdgeKind, NodeCategory, edge_color,
     petgraph::{Direction, graph::NodeIndex, visit::EdgeRef},
 };
+use codeatlas::{i18n::tr, trf};
 use eframe::egui;
 
 use super::zoom;
@@ -14,18 +15,24 @@ pub fn show(ui: &mut egui::Ui, mut document: Option<&mut Document>) -> Option<Ac
         && document.view.selected.is_none()
     {
         ui.horizontal(|ui| {
-            ui.heading("Inspector");
+            ui.heading(tr("Inspector", "Inspector"));
             zoom::buttons(ui, &mut document.zoom.inspector);
         });
         zoom::apply(ui, document.zoom.inspector);
-        ui.weak("Select a node to see its details. Double click it to open its page.");
+        ui.weak(tr(
+            "Select a node to see its details. Double click it to open its page.",
+            "Selecciona un nodo para ver sus detalles. Con doble clic se abre su página.",
+        ));
         ui.take_available_space();
         return None;
     }
     let Some((document, node)) = document.and_then(|d| d.view.selected.map(|node| (d, node)))
     else {
-        ui.heading("Inspector");
-        ui.weak("Select a node to see its details. Double click it to open its page.");
+        ui.heading(tr("Inspector", "Inspector"));
+        ui.weak(tr(
+            "Select a node to see its details. Double click it to open its page.",
+            "Selecciona un nodo para ver sus detalles. Con doble clic se abre su página.",
+        ));
         ui.take_available_space();
         return None;
     };
@@ -37,11 +44,19 @@ pub fn show(ui: &mut egui::Ui, mut document: Option<&mut Document>) -> Option<Ac
         ui.heading(&info.name);
         ui.weak(info.category.to_string());
         if info.partial {
-            ui.colored_label(ui.visuals().warn_fg_color, "partial: syntax errors");
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("partial: syntax errors", "parcial: errores de sintaxis"),
+            );
         }
         if let Some(location) = info.location {
-            let text = format!("lines {}–{}", location.start_line, location.end_line);
-            if ui.link(text).on_hover_text("Go to source").clicked() {
+            let (start, end) = (location.start_line, location.end_line);
+            let text = trf!("lines {}–{}", "líneas {}–{}", start, end);
+            if ui
+                .link(text)
+                .on_hover_text(tr("Go to source", "Ir al código"))
+                .clicked()
+            {
                 action = Some(Action::Reveal(location));
             }
         }
@@ -55,7 +70,10 @@ pub fn show(ui: &mut egui::Ui, mut document: Option<&mut Document>) -> Option<Ac
         .id_salt(node)
         .show(ui, |ui| {
             if info.category == NodeCategory::External {
-                ui.weak("Not resolved to a function in this file.");
+                ui.weak(tr(
+                    "Not resolved to a function in this file.",
+                    "No corresponde a ninguna función de este archivo.",
+                ));
             }
             ui.columns(3, |columns| {
                 signature(&mut columns[0], document, node, &mut action);
@@ -90,26 +108,26 @@ pub(super) fn signature(
     let Some(function) = document.analysis.functions.get(node.index()) else {
         return;
     };
-    ui.strong("Parameters");
+    ui.strong(tr("Parameters", "Parámetros"));
     if function.parameters.is_empty() {
-        ui.weak("none");
+        ui.weak(tr("none", "ninguno"));
     } else {
         ui.monospace(function.parameters.join(", "));
     }
     for parameter in &function.parameter_uses {
         let uses = if parameter.lines.is_empty() {
-            "not used".to_owned()
+            tr("not used", "sin usar").to_owned()
         } else {
             let lines: Vec<_> = parameter.lines.iter().map(ToString::to_string).collect();
-            format!("used on line {}", lines.join(", "))
+            trf!("used on line {}", "usado en la línea {}", lines.join(", "))
         };
         ui.weak(format!("{}: {uses}", parameter.name));
     }
 
     ui.add_space(6.0);
-    ui.strong("Returns");
+    ui.strong(tr("Returns", "Devuelve"));
     if function.returns.is_empty() {
-        ui.weak("no returned value");
+        ui.weak(tr("no returned value", "no devuelve ningún valor"));
     }
     for returned in &function.returns {
         ui.horizontal_wrapped(|ui| {
@@ -131,9 +149,17 @@ pub(super) fn relations(
 ) {
     let incoming = direction == Direction::Incoming;
     let titles = if incoming {
-        ["Incoming calls", "Incoming data", "Returned to this node"]
+        [
+            tr("Incoming calls", "Llamadas entrantes"),
+            tr("Incoming data", "Datos entrantes"),
+            tr("Returned to this node", "Devuelto a este nodo"),
+        ]
     } else {
-        ["Outgoing calls", "Outgoing data", "Returns to callers"]
+        [
+            tr("Outgoing calls", "Llamadas salientes"),
+            tr("Outgoing data", "Datos salientes"),
+            tr("Returns to callers", "Devuelve a quien llama"),
+        ]
     };
     let kinds = [EdgeKind::Call, EdgeKind::DataFlow, EdgeKind::Return];
     for (kind, title) in kinds.into_iter().zip(titles) {
@@ -149,7 +175,7 @@ pub(super) fn relations(
 
         ui.colored_label(edge_color(kind, ui.visuals().dark_mode), title);
         if edges.is_empty() {
-            ui.weak("none");
+            ui.weak(tr("none", "ninguno"));
         }
         for edge in edges {
             let other = if incoming {
@@ -177,6 +203,6 @@ pub(super) fn relations(
 
 fn line_link(ui: &mut egui::Ui, line: usize) -> bool {
     ui.small_button(format!("L{line}"))
-        .on_hover_text("Go to source")
+        .on_hover_text(tr("Go to source", "Ir al código"))
         .clicked()
 }

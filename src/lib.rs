@@ -2,5 +2,6 @@
 
 pub mod analyzer;
 pub mod graph;
+pub mod i18n;
 pub mod models;
 pub mod services;

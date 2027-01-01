@@ -1,5 +1,6 @@
 //! Graph of functions and their relationships.
 
+use crate::i18n::tr;
 use std::fmt;
 
 use petgraph::graph::DiGraph;
@@ -24,11 +25,11 @@ pub enum NodeCategory {
 impl fmt::Display for NodeCategory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Function => "function",
-            Self::Method => "method",
-            Self::Macro => "macro",
-            Self::EntryPoint => "entry point",
-            Self::External => "external",
+            Self::Function => tr("function", "función"),
+            Self::Method => tr("method", "método"),
+            Self::Macro => tr("macro", "macro"),
+            Self::EntryPoint => tr("entry point", "punto de entrada"),
+            Self::External => tr("external", "externo"),
         })
     }
 }

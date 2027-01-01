@@ -540,7 +540,10 @@ impl GraphView {
         painter.text(
             rect.left_bottom() + egui::vec2(8.0, -8.0),
             Align2::LEFT_BOTTOM,
-            "Drag: rotate · Right or Shift drag: move · Scroll: zoom · Double click: open function",
+            crate::i18n::tr(
+                "Drag: rotate · Right or Shift drag: move · Scroll: zoom · Double click: open function",
+                "Arrastrar: girar · Botón derecho o Mayús: mover · Rueda: zoom · Doble clic: abrir función",
+            ),
             FontId::proportional(12.0),
             visuals.weak_text_color(),
         );

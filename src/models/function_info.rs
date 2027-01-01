@@ -1,5 +1,6 @@
 //! Description of a function found in the analyzed source.
 
+use crate::i18n::tr;
 use std::fmt;
 
 use crate::analyzer::SourceLocation;
@@ -19,13 +20,13 @@ pub enum FunctionKind {
 impl fmt::Display for FunctionKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Declaration => "function declaration",
-            Self::Expression => "function expression",
-            Self::Arrow => "arrow function",
-            Self::Lambda => "lambda",
-            Self::Macro => "macro",
-            Self::ClassMethod => "class method",
-            Self::ObjectMethod => "object method",
+            Self::Declaration => tr("function declaration", "declaración de función"),
+            Self::Expression => tr("function expression", "expresión de función"),
+            Self::Arrow => tr("arrow function", "función flecha"),
+            Self::Lambda => tr("lambda", "lambda"),
+            Self::Macro => tr("macro", "macro"),
+            Self::ClassMethod => tr("class method", "método de clase"),
+            Self::ObjectMethod => tr("object method", "método de objeto"),
         })
     }
 }

@@ -2,6 +2,8 @@
 
 use std::{env, fs, io, path::Path, path::PathBuf};
 
+use crate::i18n::Locale;
+
 /// Smallest and largest size of the interface.
 pub const SCALE_RANGE: (f32, f32) = (0.7, 2.0);
 
@@ -16,6 +18,7 @@ pub enum StartView {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
+    pub language: Locale,
     /// Light colors instead of the dark default.
     pub light: bool,
     pub interface_scale: f32,
@@ -33,6 +36,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Locale::of_system(),
             light: false,
             interface_scale: 1.0,
             start_view: StartView::default(),
@@ -94,6 +98,14 @@ impl Settings {
                     }
                     continue;
                 }
+                "language" => {
+                    match value {
+                        "en" => settings.language = Locale::English,
+                        "es" => settings.language = Locale::Spanish,
+                        _ => {}
+                    }
+                    continue;
+                }
                 "start_view" => {
                     settings.start_view = match value {
                         "3d" => StartView::Space,
@@ -117,8 +129,12 @@ impl Settings {
             StartView::Space => "3d",
             StartView::Functions => "functions",
         };
+        let language = match self.language {
+            Locale::English => "en",
+            Locale::Spanish => "es",
+        };
         format!(
-            "light = {}\ninterface_scale = {}\nstart_view = {view}\ncalls = {}\ndata_flow = {}\n\
+            "language = {language}\nlight = {}\ninterface_scale = {}\nstart_view = {view}\ncalls = {}\ndata_flow = {}\n\
              returns = {}\nexternal = {}\nfloor = {}\nwatch_file = {}\n",
             self.light,
             self.interface_scale,
@@ -139,6 +155,7 @@ mod tests {
     #[test]
     fn what_is_saved_is_read_back() {
         let settings = Settings {
+            language: Locale::Spanish,
             light: true,
             interface_scale: 1.3,
             start_view: StartView::Space,

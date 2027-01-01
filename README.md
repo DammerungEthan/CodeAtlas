@@ -59,7 +59,8 @@ Open one to see what reaches it, where its results go, its parameters and return
 - **Find any node** by name (Ctrl+F) and **focus** on it and its neighbors (F).
 - **Stays current:** it notices when the file is saved and offers to reload it (F5).
 - **Syntax highlighting** with line navigation from the inspector.
-- **Settings:** light or dark theme, interface size, the view and relationships a file opens with, the 3D grid and change notices.
+- **English or Spanish** interface, following the system language on first start (on Windows it starts in English).
+- **Settings:** language, light or dark theme, interface size, the view and relationships a file opens with, the 3D grid and change notices.
 - **Honest results:** dashed lines mark whatever could not be fully established.
 - **Broken files welcome:** syntax errors are listed and the rest is still analyzed.
 

@@ -1,5 +1,6 @@
 //! Relationships found between parts of the analyzed source.
 
+use crate::i18n::tr;
 use std::fmt;
 
 use crate::analyzer::SourceLocation;
@@ -15,9 +16,9 @@ pub enum Confidence {
 impl fmt::Display for Confidence {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Resolved => "resolved",
-            Self::Partial => "partial",
-            Self::Unresolved => "unresolved",
+            Self::Resolved => tr("resolved", "resuelta"),
+            Self::Partial => tr("partial", "parcial"),
+            Self::Unresolved => tr("unresolved", "sin resolver"),
         })
     }
 }

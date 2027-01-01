@@ -8,16 +8,20 @@ use std::{
 use codeatlas::{
     analyzer::{self, Analysis, Language, SourceLocation},
     graph::{self, CodeGraph, GraphView, NodeCategory, ViewPreset, petgraph::graph::NodeIndex},
+    i18n::{self, tr},
     services::{
         file_loader::{self, Stamp},
         settings::{Settings, StartView},
     },
+    trf,
 };
 use eframe::egui;
 
 use crate::{
     editor::source_view::SourceView,
-    ui::{function_view, graph_panel, inspector, settings, sidebar, theme, toolbar, zoom::Zoom},
+    ui::{
+        about, function_view, graph_panel, inspector, settings, sidebar, theme, toolbar, zoom::Zoom,
+    },
 };
 
 /// How often the open file is checked for changes.
@@ -249,6 +253,15 @@ impl Document {
         }
     }
 
+    /// Renames what was named in the previous language when the graph was built.
+    fn translate(&mut self) {
+        for node in self.graph.node_weights_mut() {
+            if node.category == NodeCategory::EntryPoint {
+                node.name = graph::top_level_name().to_owned();
+            }
+        }
+    }
+
     /// Starts a newly opened file the way the reader prefers.
     fn prefer(&mut self, settings: &Settings) {
         let filters = &mut self.view.filters;
@@ -285,6 +298,7 @@ pub struct CodeAtlasApp {
     /// Absent in tests and when the system has no place for preferences.
     settings_path: Option<PathBuf>,
     settings_open: bool,
+    about_open: bool,
 }
 
 impl CodeAtlasApp {
@@ -293,6 +307,7 @@ impl CodeAtlasApp {
         let settings = settings_path
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
+        i18n::set(settings.language);
         theme::apply(&cc.egui_ctx, settings.light);
         cc.egui_ctx.set_zoom_factor(settings.interface_scale);
         Self {
@@ -305,7 +320,7 @@ impl CodeAtlasApp {
     fn pick_file(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "Source code",
+                tr("Source code", "Código fuente"),
                 &[
                     "js", "mjs", "cjs", "py", "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++",
                     "h",
@@ -317,7 +332,7 @@ impl CodeAtlasApp {
             )
             .add_filter("Python", &["py"])
             .add_filter("JavaScript", &["js", "mjs", "cjs"])
-            .add_filter("All files", &["*"])
+            .add_filter(tr("All files", "Todos los archivos"), &["*"])
             .pick_file()
         else {
             return;
@@ -380,10 +395,13 @@ impl CodeAtlasApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
-                        "The file was updated on disk. Reload to see the new version?",
+                        tr(
+                            "The file was updated on disk. Reload to see the new version?",
+                            "El archivo cambió en el disco. ¿Recargar para ver la versión nueva?",
+                        ),
                     );
-                    let reload = ui.button("Reload (F5)").clicked();
-                    if ui.button("Keep this one").clicked() {
+                    let reload = ui.button(tr("Reload (F5)", "Recargar (F5)")).clicked();
+                    if ui.button(tr("Keep this one", "Conservar esta")).clicked() {
                         document.dismiss_change();
                     }
                     reload
@@ -422,7 +440,13 @@ impl eframe::App for CodeAtlasApp {
         if toolbar.settings_requested {
             self.settings_open = !self.settings_open;
         }
+        if toolbar.about_requested {
+            self.about_open = !self.about_open;
+        }
         self.show_settings(ui.ctx());
+        if self.about_open {
+            about::show(ui.ctx(), &mut self.about_open);
+        }
         if let Some(document) = &mut self.document {
             document.view.floor = self.settings.floor;
             document.source.set_light(!ui.visuals().dark_mode);
@@ -464,8 +488,15 @@ impl CodeAtlasApp {
         }
         let scale = self.settings.interface_scale;
         let light = self.settings.light;
+        let language = self.settings.language;
         if !settings::show(ctx, &mut self.settings_open, &mut self.settings) {
             return;
+        }
+        if self.settings.language != language {
+            i18n::set(self.settings.language);
+            if let Some(document) = &mut self.document {
+                document.translate();
+            }
         }
         if self.settings.light != light {
             theme::apply(ctx, self.settings.light);
@@ -476,7 +507,11 @@ impl CodeAtlasApp {
         if let Some(path) = &self.settings_path
             && let Err(error) = self.settings.save(path)
         {
-            self.error = Some(format!("The settings could not be saved: {error}"));
+            self.error = Some(trf!(
+                "The settings could not be saved: {}",
+                "No se pudieron guardar los ajustes: {}",
+                error
+            ));
         }
         ctx.request_repaint();
     }
@@ -502,7 +537,7 @@ impl CodeAtlasApp {
             painter.text(
                 screen.center(),
                 egui::Align2::CENTER_CENTER,
-                "Drop the file to open it",
+                tr("Drop the file to open it", "Suelta el archivo para abrirlo"),
                 egui::FontId::proportional(26.0),
                 egui::Color32::WHITE,
             );

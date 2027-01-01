@@ -5,6 +5,7 @@ use codeatlas::graph::{
     CodeGraph, EdgeKind, Neighbor, NodeCategory, category_colors, edge_color, neighbors,
     petgraph::{Direction, graph::NodeIndex},
 };
+use codeatlas::{i18n::tr, trf};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke,
     StrokeKind, pos2, vec2,
@@ -62,18 +63,21 @@ pub fn list(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
     let mut action = None;
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        ui.strong("List");
+        ui.strong(tr("List", "Lista"));
         zoom::buttons(ui, &mut document.zoom.list);
     });
     zoom::apply(ui, document.zoom.list);
     ui.add(
         egui::TextEdit::singleline(&mut document.search)
-            .hint_text("Search functions…")
+            .hint_text(tr("Search functions…", "Buscar funciones…"))
             .desired_width(f32::INFINITY),
     );
     let selected = document.view.selected;
     if ui
-        .selectable_label(selected.is_none(), "All functions")
+        .selectable_label(
+            selected.is_none(),
+            tr("All functions", "Todas las funciones"),
+        )
         .clicked()
     {
         action = Some(Action::Overview);
@@ -81,7 +85,7 @@ pub fn list(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
     ui.separator();
     let nodes = listed(&document.graph, &document.search);
     if nodes.is_empty() {
-        ui.weak("No matches.");
+        ui.weak(tr("No matches.", "Sin resultados."));
     }
     let height = ui.spacing().interact_size.y;
     egui::ScrollArea::vertical().auto_shrink(false).show_rows(
@@ -116,12 +120,15 @@ pub fn show(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
 fn gallery(ui: &mut egui::Ui, document: &mut Document) -> Option<Action> {
     let nodes = listed(&document.graph, &document.search);
     ui.horizontal(|ui| {
-        ui.heading(format!("Functions ({})", nodes.len()));
+        ui.heading(trf!("Functions ({})", "Funciones ({})", nodes.len()));
         zoom::buttons(ui, &mut document.zoom.page);
     });
     let factor = document.zoom.page;
     zoom::apply(ui, factor);
-    ui.weak("Click a card to open it.");
+    ui.weak(tr(
+        "Click a card to open it.",
+        "Haz clic en una tarjeta para abrirla.",
+    ));
     ui.add_space(8.0);
     let mut action = None;
     egui::ScrollArea::vertical()
@@ -193,7 +200,12 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
         weak,
     );
     let place = info.location.map_or_else(String::new, |at| {
-        format!(" · lines {}–{}", at.start_line, at.end_line)
+        trf!(
+            " · lines {}–{}",
+            " · líneas {}–{}",
+            at.start_line,
+            at.end_line
+        )
     });
     line(
         50.0,
@@ -204,7 +216,12 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
     let (callers, callees) = call_counts(&document.graph, node);
     line(
         69.0,
-        format!("called by {callers} · calls {callees}"),
+        trf!(
+            "called by {} · calls {}",
+            "la llaman {} · llama a {}",
+            callers,
+            callees
+        ),
         FontId::proportional(12.0 * z),
         edge_color(EdgeKind::Call, ui.visuals().dark_mode),
     );
@@ -238,15 +255,18 @@ fn page(ui: &mut egui::Ui, document: &mut Document, node: NodeIndex) -> Option<A
         // Each function starts scrolled to the top.
         .id_salt(node)
         .show(ui, |ui| {
-            section(ui, "Neighborhood", |ui| {
+            section(ui, tr("Neighborhood", "Vecindario"), |ui| {
                 if let Some(other) = diagram(ui, document, node) {
                     action = Some(Action::Open(other));
                 }
             });
-            section(ui, "Details", |ui| {
+            section(ui, tr("Details", "Detalles"), |ui| {
                 ui.columns(3, |columns| {
                     if document.graph[node].category == NodeCategory::External {
-                        columns[0].weak("Not resolved to a function in this file.");
+                        columns[0].weak(tr(
+                            "Not resolved to a function in this file.",
+                            "No corresponde a ninguna función de este archivo.",
+                        ));
                     }
                     inspector::signature(&mut columns[0], document, node, &mut action);
                     for (column, direction) in [(1, Direction::Incoming), (2, Direction::Outgoing)]
@@ -262,7 +282,7 @@ fn page(ui: &mut egui::Ui, document: &mut Document, node: NodeIndex) -> Option<A
                 });
             });
             if let Some(location) = document.graph[node].location {
-                section(ui, "Source", |ui| {
+                section(ui, tr("Source", "Código"), |ui| {
                     code(ui, document, location.start_line, location.end_line);
                 });
             }
@@ -275,13 +295,22 @@ fn header(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<Act
     let (fill, accent) = category_colors(info.category);
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
-        if ui.button("← All functions").clicked() {
+        if ui
+            .button(tr("← All functions", "← Todas las funciones"))
+            .clicked()
+        {
             action = Some(Action::Overview);
         }
-        if ui.button("Show in 2D graph").clicked() {
+        if ui
+            .button(tr("Show in 2D graph", "Ver en el grafo 2D"))
+            .clicked()
+        {
             action = Some(Action::SetMode(ViewMode::Flat));
         }
-        if ui.button("Show in 3D graph").clicked() {
+        if ui
+            .button(tr("Show in 3D graph", "Ver en el grafo 3D"))
+            .clicked()
+        {
             action = Some(Action::SetMode(ViewMode::Space));
         }
     });
@@ -300,10 +329,18 @@ fn header(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<Act
             .inner_margin(vec2(8.0, 3.0))
             .show(ui, |ui| ui.label(info.category.to_string()));
         if let Some(at) = info.location {
-            ui.weak(format!("lines {}–{}", at.start_line, at.end_line));
+            ui.weak(trf!(
+                "lines {}–{}",
+                "líneas {}–{}",
+                at.start_line,
+                at.end_line
+            ));
         }
         if info.partial {
-            ui.colored_label(ui.visuals().warn_fg_color, "partial: syntax errors");
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                tr("partial: syntax errors", "parcial: errores de sintaxis"),
+            );
         }
     });
     ui.monospace(shorten(&signature_text(document, node), 160));
@@ -319,7 +356,10 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
     let incoming = neighbors(graph, node, Direction::Incoming);
     let outgoing = neighbors(graph, node, Direction::Outgoing);
     if incoming.is_empty() && outgoing.is_empty() {
-        ui.weak("Nothing in this file connects to it.");
+        ui.weak(tr(
+            "Nothing in this file connects to it.",
+            "Nada en este archivo se conecta con ella.",
+        ));
         return None;
     }
     let rows = incoming.len().max(outgoing.len()).clamp(1, MAX_DRAWN);
@@ -331,8 +371,8 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
     let center = Rect::from_center_size(rect.center(), vec2(width, 44.0 * z));
     let weak = ui.visuals().weak_text_color();
     for (x, align, text) in [
-        (rect.left(), Align2::LEFT_TOP, "Comes from"),
-        (rect.right(), Align2::RIGHT_TOP, "Goes to"),
+        (rect.left(), Align2::LEFT_TOP, tr("Comes from", "Viene de")),
+        (rect.right(), Align2::RIGHT_TOP, tr("Goes to", "Va a")),
     ] {
         painter.text(
             pos2(x, rect.top()),
@@ -386,7 +426,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
                 response.hovered(),
                 z,
             );
-            let tip = format!("{} (line {})", info.name, neighbor.line);
+            let tip = trf!("{} (line {})", "{} (línea {})", info.name, neighbor.line);
             if response.on_hover_text(tip).clicked() {
                 clicked = Some(neighbor.node);
             }
@@ -395,7 +435,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
             painter.text(
                 pos2(x, top + shown as f32 * row - row / 2.0),
                 Align2::CENTER_TOP,
-                format!("+{} more below", list.len() - shown),
+                trf!("+{} more below", "+{} más abajo", list.len() - shown),
                 FontId::proportional(12.0 * z),
                 weak,
             );

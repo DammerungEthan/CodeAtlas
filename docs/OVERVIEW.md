@@ -77,6 +77,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | --- | --- |
 | `main.rs` | Entry point: creates the window |
 | `lib.rs` | Exposes the analyzer, graph, models and services |
+| `i18n.rs` | Interface language (English and Spanish) |
 | `app.rs` | Application state, panel layout, file opening and navigation |
 
 ### `src/analyzer/`: code analysis
@@ -143,6 +144,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `inspector.rs` | Bottom panel with details of the selected node |
 | `function_view.rs` | List, gallery and page of each function |
 | `theme.rs` | Dark theme |
+| `about.rs` | About window |
 | `settings.rs` | Settings window |
 
 ### `tests/`

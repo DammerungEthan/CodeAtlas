@@ -77,6 +77,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | --- | --- |
 | `main.rs` | Punto de entrada: crea la ventana |
 | `lib.rs` | Expone el analizador, el grafo, los modelos y los servicios |
+| `i18n.rs` | Idioma de la interfaz (inglés y español) |
 | `app.rs` | Estado de la aplicación, reparto de paneles, apertura de archivos y navegación |
 
 ### `src/analyzer/`: análisis del código
@@ -143,6 +144,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `inspector.rs` | Panel inferior con los detalles del nodo seleccionado |
 | `function_view.rs` | Lista, galería y página de cada función |
 | `theme.rs` | Tema oscuro |
+| `about.rs` | Ventana «Acerca de» |
 | `settings.rs` | Ventana de ajustes |
 
 ### `tests/`: pruebas

@@ -1,5 +1,6 @@
 //! Reads source code files from disk.
 
+use crate::{i18n::tr, trf};
 use std::{
     collections::HashSet,
     fmt, fs, io,
@@ -22,12 +23,21 @@ pub enum LoadError {
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotFound => write!(f, "The file does not exist."),
-            Self::NotAFile => write!(f, "The path is not a regular file."),
-            Self::InvalidUtf8 { offset } => {
-                write!(f, "The file is not valid UTF-8 (first bad byte: {offset}).")
-            }
-            Self::Read(error) => write!(f, "The file could not be read: {error}"),
+            Self::NotFound => f.write_str(tr("The file does not exist.", "El archivo no existe.")),
+            Self::NotAFile => f.write_str(tr(
+                "The path is not a regular file.",
+                "La ruta no es un archivo normal.",
+            )),
+            Self::InvalidUtf8 { offset } => f.write_str(&trf!(
+                "The file is not valid UTF-8 (first bad byte: {}).",
+                "El archivo no es UTF-8 válido (primer byte erróneo: {}).",
+                offset
+            )),
+            Self::Read(error) => f.write_str(&trf!(
+                "The file could not be read: {}",
+                "No se pudo leer el archivo: {}",
+                error
+            )),
         }
     }
 }

@@ -65,8 +65,15 @@ pub enum AnalyzeError {
 impl fmt::Display for AnalyzeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Grammar(error) => write!(f, "Could not load the syntax grammar: {error}"),
-            Self::NoTree => write!(f, "The parser did not produce a syntax tree."),
+            Self::Grammar(error) => f.write_str(&crate::trf!(
+                "Could not load the syntax grammar: {}",
+                "No se pudo cargar la gramática: {}",
+                error
+            )),
+            Self::NoTree => f.write_str(crate::i18n::tr(
+                "The parser did not produce a syntax tree.",
+                "El analizador no generó un árbol sintáctico.",
+            )),
         }
     }
 }

@@ -12,7 +12,7 @@
 
 ## Pending
 - Manual interface test on Windows.
-- No version tag or prebuilt binaries.
+- Release binaries are unsigned.
 
 ## Known limitations
 See the README. Additional implementation limits:

@@ -18,7 +18,7 @@ A file-by-file guide to the project is available in [English](docs/OVERVIEW.md) 
 
 ## Installation
 
-There are no prebuilt binaries yet; build from source.
+Download a Linux or Windows x86_64 build from the [releases page](https://github.com/DammerungEthan/CodeAtlas/releases), or build from source as follows.
 
 Requirements: a stable Rust toolchain ([rustup](https://rustup.rs)) and a C compiler for the Tree-sitter grammar.
 

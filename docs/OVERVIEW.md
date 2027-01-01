@@ -65,6 +65,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `.gitignore` | Files git does not track |
 | `.gitattributes` | Same line endings on Linux and Windows |
 | `.github/workflows/ci.yml` | Builds and tests on Linux and Windows with GitHub Actions |
+| `.github/workflows/release.yml` | On a `v*` tag, builds the binaries and publishes the release |
 
 ### `src/`: startup and state
 
@@ -151,6 +152,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `OVERVIEW.md` | This document |
 | `OVERVIEW.es.md` | The same, in Spanish |
 | `screenshot.png` | Screenshot used in the README |
+| `releases/v0.1.0.md` | Release notes for 0.1.0 |
 
 ## Technologies
 

@@ -1,43 +1,33 @@
 # Project status
 
-**Current phase:** Phase 6 (Integration) complete.
+**Current phase:** Phase 7 (Release) complete. Version 0.1.0.
 
 ## Completed
-- Phase 1: Cargo project, module skeleton, dark-theme window.
-- File loading with native dialog; errors for missing, non-regular, unreadable and non-UTF-8 files.
-- Tree-sitter extraction of functions, parameters and source locations; syntax error reporting.
-- Highlighted source view with navigation; node inspector; syntax error list.
-- Scope-aware resolution of direct calls; `petgraph` graph with function, method, entry point and external nodes.
-- Return expression summaries, parameter usage lines, data-flow and return edges.
-- Interactive graph: layered layout, pan, zoom, drag, selection highlight, fit/reset, edge filters.
+- File loading with native dialog and error messages.
+- Tree-sitter extraction of functions, parameters, returns, source locations and syntax errors.
+- Scope-aware call resolution and limited data-flow analysis.
+- `petgraph` graph with an interactive `egui` view: layout, pan, zoom, drag, selection, fit/reset, filters.
+- Highlighted source view with navigation and node inspector.
+- README, project guides in English and Spanish (`docs/`), MIT license, CI.
 
 ## Pending
-- Phase 7 (see `CLAUDE.md` §13).
-- Dependencies still to add: `serde` (only if needed).
-- README completion and Windows build instructions (phase 7).
+- Manual interface test on Windows.
+- No version tag or prebuilt binaries.
 
 ## Known limitations
-- Columns are counted in bytes, not characters.
-- `.jsx`/TypeScript are not supported targets.
-- At most 50 syntax errors are reported.
-- `new` expressions and functions passed as callbacks do not create call edges.
-- Methods are resolved only through `this`, an object literal or a class name (static), always as partial. Inheritance, `super` and instances are not followed.
-- Dynamic callees (`table[key]()`, `make().run()`) are recorded but not drawn.
-- With any syntax error in the file, no call is marked resolved.
-- Data flow does not follow transformed values (`a() + 1`, `x.items`, object or array literals, spread), object properties, or undeclared globals.
-- Data flow ignores loops and branches: a later write in the same function never reaches an earlier use.
+See the README. Additional implementation limits:
+- Columns are counted in bytes.
+- At most 50 syntax errors and 32 origins per consumed value are reported.
 - Files over 1 MiB, and everything after a line over 2000 characters, are not highlighted.
-- At most 32 origins are reported per consumed value.
-- Loading and analysis run on the UI thread; very large files will stall the window.
-- Windows build not verified.
+- `serde` from the planned stack is not used: nothing is serialized.
 
 ## Known bugs
 - None known.
 
-## Verification (2026-12-31, Linux, Rust 1.101.0)
-- `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo build`: passed.
-- `cargo test`: 31 tests passed (9 parser/loader, 10 graph and layout, 7 data flow, 3 renderer geometry, 2 highlighting).
-- Manual: opened `tests/fixtures/demo.js`; dragged, zoomed and selected nodes; used inspector links; opened an invalid file.
+## Verification (2027-01-01, Rust 1.101.0)
+- Linux (local): `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (31 tests), `cargo build --release`; the release binary starts.
+- Linux and Windows (GitHub Actions): fmt, clippy, tests and release build passed.
+- Manual (Linux, debug build): opened valid and invalid files; dragged, zoomed, selected nodes and used inspector links.
 
 ## Next task
-Phase 7: release checks, Windows verification, documentation.
+Try CodeAtlas on real JavaScript files and record wrong or missing relationships.

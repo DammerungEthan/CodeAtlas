@@ -89,6 +89,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `frontend.rs` | What each language provides to the shared analysis |
 | `functions.rs` | Recognizes functions and methods; gets name and parameters |
 | `calls.rs` | Tracks scopes and decides which function each call refers to |
+| `calls/follow.rs` | Variables holding functions, built objects and inheritance |
 | `calls/javascript.rs` | JavaScript scopes and calls |
 | `python.rs` | Python functions and parameters |
 | `calls/python.rs` | Python scopes and calls |
@@ -158,6 +159,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `cpp_tests.rs` | C++ analysis |
 | `fixtures/example.cpp` | C++ example |
 | `parser_tests.rs` | Functions, parameters, locations and file loading |
+| `follow_tests.rs` | When a variable or a base class is followed, and when not |
 | `graph_tests.rs` | Calls, scoping and graph layout |
 | `data_flow_tests.rs` | Data flow and returns |
 | `accuracy_tests.rs` | Precision and recall on the annotated programs in `corpus/` |

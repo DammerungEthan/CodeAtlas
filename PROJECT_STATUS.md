@@ -6,7 +6,8 @@
 
 - Analysis runs on its own thread, with a notice and a Cancel button when it is slow.
 - Each language implements one `Frontend` trait.
-- Roadmap phase 8 (`AGENTS.md`) done. Accuracy of call resolution on `tests/corpus/` (precision / recall): C++ 100% / 93%, JavaScript 100% / 67%, Python 100% / 67%. The corpus is small and written for this; it is not a measure of real-world code. Data flow is not measured.
+- JavaScript and Python: calls through a variable holding a function, on an object built earlier, on inherited methods and through `super` are linked as partial.
+- Roadmap phase 8 (`AGENTS.md`) done. Accuracy of call resolution on `tests/corpus/` (precision / recall): C++ 100% / 93%, JavaScript 100% / 80%, Python 100% / 92%. The corpus is small and written for this; it is not a measure of real-world code. Data flow is not measured.
 - File loading with native dialog and error messages.
 - C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, container elements, overloads by argument count or exact type and limited data flow.
 - Light theme.
@@ -32,7 +33,8 @@
 - Drag and drop does not work on Wayland, and has not been tried by hand on X11 or Windows.
 See the README. Additional implementation limits:
 
-- Calls through an alias or function pointer, `super` calls and methods called on an instance (JavaScript, Python) are mostly left unresolved.
+- In JavaScript and Python, a variable is followed only if it is never reassigned, and bases only if there is a single one named in the file. A class attribute that replaces an inherited method with something that is not a function is not noticed.
+- C++ calls through a reassignable function pointer are only partly followed.
 - Cancelling discards the result; the abandoned analysis still runs until it ends.
 - Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
 - C++: no full preprocessor and only local headers; see the README for what is not resolved.

@@ -131,7 +131,7 @@ fn drawn_relationships_are_right_and_coverage_does_not_drop() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     // What was reached when each line was written; raise it as it improves.
-    for (language, right, found) in [("Cpp", 14, 14), ("JavaScript", 10, 10), ("Python", 8, 7)] {
+    for (language, right, found) in [("Cpp", 14, 14), ("JavaScript", 12, 12), ("Python", 11, 11)] {
         let score = &scores[language];
         assert_eq!(score.right, score.drawn, "{language}: wrong relationships");
         assert!(score.right >= right && score.found >= found, "{language}");

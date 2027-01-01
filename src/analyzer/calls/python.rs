@@ -188,6 +188,15 @@ impl Collector<'_> {
                         self.declare(scope, label, Binding::Class(node.id()));
                     }
                 }
+                // With several bases the order of lookup is not followed.
+                if let Some(bases) = node.child_by_field_name("superclasses")
+                    && bases.named_child_count() == 1
+                    && let Some(base) = bases.named_child(0)
+                    && base.kind() == "identifier"
+                {
+                    let named = (scope, node.start_byte(), self.text(base));
+                    self.bases.insert(node.id(), named);
+                }
                 let inner = self.push_scope(depth, None);
                 self.open.pop();
                 if self.python.classes.contains(&scope) {
@@ -415,7 +424,9 @@ impl Collector<'_> {
                 self.declare(outer, label, Binding::Function(id));
             }
         }
-        let inner = self.push_scope(depth, Some((id, None)));
+        // What `super()` refers to.
+        let this = class.map(|class| (class.id(), class_method));
+        let inner = self.push_scope(depth, Some((id, this)));
         self.open.pop();
         self.python.functions.insert(inner);
         if let Some(body) = node.child_by_field_name("body") {
@@ -490,7 +501,16 @@ impl Collector<'_> {
                 ) else {
                     return Callee::Dynamic;
                 };
-                if object.kind() == "identifier" {
+                let is_super = object.kind() == "call"
+                    && object
+                        .child_by_field_name("function")
+                        .is_some_and(|f| f.kind() == "identifier" && self.text(f) == "super")
+                    && object
+                        .child_by_field_name("arguments")
+                        .is_some_and(|a| a.named_child_count() == 0);
+                if is_super {
+                    Callee::SuperMember(self.text(attribute))
+                } else if object.kind() == "identifier" {
                     Callee::Member {
                         object: self.text(object),
                         property: self.text(attribute),

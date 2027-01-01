@@ -84,7 +84,9 @@ impl Collector<'_> {
                 }
             }
             "variable_declarator" => self.declarator(node, scope),
+            "class" => self.record_base(node, scope),
             "class_declaration" => {
+                self.record_base(node, scope);
                 if let Some(name) = node.child_by_field_name("name") {
                     self.declare(scope, self.text(name), Binding::Class(node.id()));
                 }
@@ -263,6 +265,19 @@ impl Collector<'_> {
         inherited
     }
 
+    fn record_base(&mut self, class: Node<'_>, scope: usize) {
+        let mut cursor = class.walk();
+        let base = class
+            .named_children(&mut cursor)
+            .find(|child| child.kind() == "class_heritage")
+            .and_then(|heritage| heritage.named_child(0))
+            .filter(|base| base.kind() == "identifier");
+        if let Some(base) = base {
+            let named = (scope, class.start_byte(), self.text(base));
+            self.bases.insert(class.id(), named);
+        }
+    }
+
     fn declaration_scope(&self, declarator: Node<'_>, current: usize) -> usize {
         match declarator.parent() {
             Some(parent) if parent.kind() == "variable_declaration" => {
@@ -307,6 +322,7 @@ impl Collector<'_> {
                         property: self.text(property),
                     },
                     "this" => Callee::ThisMember(self.text(property)),
+                    "super" => Callee::SuperMember(self.text(property)),
                     _ if is_path(object) => Callee::Path(self.text(node)),
                     _ => Callee::Dynamic,
                 }

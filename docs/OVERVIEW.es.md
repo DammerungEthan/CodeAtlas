@@ -89,6 +89,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `frontend.rs` | Lo que cada lenguaje debe aportar al análisis común |
 | `functions.rs` | Reconoce funciones y métodos; obtiene nombre y parámetros |
 | `calls.rs` | Lleva la cuenta de los ámbitos y decide a qué función apunta cada llamada |
+| `calls/follow.rs` | Variables con funciones, objetos creados y herencia |
 | `calls/javascript.rs` | Ámbitos y llamadas de JavaScript |
 | `python.rs` | Funciones y parámetros de Python |
 | `calls/python.rs` | Ámbitos y llamadas de Python |
@@ -158,6 +159,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `cpp_tests.rs` | Análisis de C++ |
 | `fixtures/example.cpp` | Ejemplo de C++ |
 | `parser_tests.rs` | Funciones, parámetros, posiciones y carga de archivos |
+| `follow_tests.rs` | Cuándo seguir una variable o una clase base, y cuándo no |
 | `graph_tests.rs` | Llamadas, ámbitos y disposición del grafo |
 | `data_flow_tests.rs` | Flujo de datos y retornos |
 | `accuracy_tests.rs` | Precisión y cobertura sobre los programas anotados de `corpus/` |

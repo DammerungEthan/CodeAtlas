@@ -104,7 +104,7 @@ cargo run --release
 | Area | Supported |
 | --- | --- |
 | Functions | JavaScript declarations, expressions, arrows, class and object methods; Python functions, async functions, class methods and lambdas; C++ functions, methods, constructors, operators, templates, lambdas and function-like macros |
-| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable; C++ namespaces, classes and inheritance, constructors, variables with a written type, smart pointers, chains such as `a.b()->c()`, elements of standard containers, and overloads told apart by argument count or exact type |
+| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable, functions held in a variable, built instances, inherited methods and `super`; C++ namespaces, classes and inheritance, constructors, variables with a written type, smart pointers, chains such as `a.b()->c()`, elements of standard containers, and overloads told apart by argument count or exact type |
 | Returns | `return` expressions, JavaScript arrow bodies and Python lambda bodies, and C++ `co_return`, summarized as written |
 | Data flow | Call results through variables and aliases, nested calls, `await`, conditional and logical expressions, parameters passed on |
 
@@ -120,9 +120,9 @@ Every relationship carries a confidence level:
 - C++ is read without a compiler. Of the `#include "..."` files, found beside the file or in an `include` folder, only declarations are used; system headers are not read.
 - There is no full preprocessor: both sides of `#if` are read, macros without parameters are not expanded (those that only annotate a declaration are removed), and calls made inside a macro are shown from the macro.
 - In C++, overloads with the same argument count are resolved only when the written types of the arguments match one exactly; conversions and computed arguments are not followed. Implicit operator and destructor calls, and default construction of fields create no resolved call edges. Values written through reference parameters are not followed.
-- Python member calls are partial. Dynamic dispatch, inheritance, decorators and instance construction are not fully resolved. Comprehensions and advanced Python binding patterns have limited support.
+- Python member calls are partial. Dynamic dispatch and decorators are not resolved. Comprehensions and advanced Python binding patterns have limited support.
 - JavaScript `new` expressions and callbacks passed as arguments create no call edges.
-- Calls on constructed instances, inherited methods and `super` are not resolved.
+- In JavaScript and Python, calls through a variable, on a built instance, to inherited methods and through `super` are shown as partial. A reassigned variable, several base classes or an imported base are not followed.
 - Data flow does not follow transformed values (`a() + 1`, `x.items`), object or array contents, or undeclared globals, and ignores loop order.
 - With any syntax error in the file, nothing is reported as a resolved call.
 - Dragging files onto the window does not work on Wayland, which the windowing library does not support yet.

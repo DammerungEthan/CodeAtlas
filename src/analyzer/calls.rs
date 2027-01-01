@@ -21,6 +21,7 @@ use crate::models::{
 const ROOT: usize = 0;
 
 mod cpp;
+mod follow;
 mod javascript;
 mod python;
 
@@ -75,6 +76,8 @@ enum Callee {
         property: String,
     },
     ThisMember(String),
+    /// A method of the base class: `super.f()` or `super().f()`.
+    SuperMember(String),
     /// A dotted path that is never resolved, such as `a.b.c`.
     Path(String),
     Dynamic,
@@ -93,6 +96,10 @@ pub(super) struct Collector<'s> {
     assignments: Vec<(usize, String, Option<usize>)>,
     /// Methods by `(container, name, static)`; `None` marks duplicates.
     members: HashMap<(usize, String, bool), Option<usize>>,
+    /// The single named base of a class node: `(scope, position, name)`.
+    bases: HashMap<usize, (usize, usize, String)>,
+    /// Initial values of variables, by declaring scope and name.
+    origins: HashMap<(usize, String), follow::Origin>,
     /// Functions by syntax node, to resolve immediately invoked ones.
     function_nodes: HashMap<usize, usize>,
     calls: Vec<(PendingCall, Option<usize>)>,
@@ -124,6 +131,8 @@ impl<'s> Collector<'s> {
             open: Vec::new(),
             assignments: Vec::new(),
             members: HashMap::new(),
+            bases: HashMap::new(),
+            origins: HashMap::new(),
             function_nodes: HashMap::new(),
             calls: Vec::new(),
             call_nodes: HashMap::new(),
@@ -229,6 +238,9 @@ impl<'s> Collector<'s> {
         value: Node<'_>,
         initializer: bool,
     ) {
+        if initializer && pattern.kind() == "identifier" {
+            self.hold(target, scope, pattern, value);
+        }
         for name in pattern_names(pattern) {
             let mut sources = self.sources(value, scope);
             // A destructured name receives only part of the value.
@@ -353,15 +365,6 @@ impl<'s> Collector<'s> {
     fn resolve(&self, call: &PendingCall, writes: &Writes<'_>) -> (CallTarget, Confidence) {
         let unknown = |name: Option<String>| (CallTarget::Unknown(name), Confidence::Unresolved);
         let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);
-        // Property values can change at run time, so members are never certain.
-        let member = |container: usize, property: &str, is_static: bool, label: String| match self
-            .members
-            .get(&(container, property.to_owned(), is_static))
-        {
-            Some(&Some(id)) => (CallTarget::Local(id), Confidence::Partial),
-            _ => unknown(Some(label)),
-        };
-
         match &call.callee {
             Callee::Name(name) => {
                 let found = self.lookup(call.scope, name);
@@ -394,6 +397,12 @@ impl<'s> Collector<'s> {
                     Some(Binding::Empty) | None if let Some(id) = assigned => {
                         (CallTarget::Local(id), Confidence::Partial)
                     }
+                    Some(Binding::Value)
+                        if let Some(id) =
+                            self.through_alias(call.scope, call.position, name, writes) =>
+                    {
+                        (CallTarget::Local(id), Confidence::Partial)
+                    }
                     None | Some(Binding::Import) => external(name.clone()),
                     Some(_) => unknown(Some(name.clone())),
                 }
@@ -416,11 +425,20 @@ impl<'s> Collector<'s> {
                 }) {
                     return unknown(Some(label));
                 }
+                let member = |container, is_static| {
+                    self.member(container, property, is_static, label.clone(), writes)
+                };
                 match found.map(|(_, binding)| binding) {
-                    Some(Binding::Object(node)) => member(node, property, false, label),
-                    Some(Binding::Class(node)) => member(node, property, true, label),
-                    Some(Binding::Instance(node, _)) => member(node, property, false, label),
-                    Some(Binding::ClassReceiver(node, _)) => member(node, property, true, label),
+                    Some(Binding::Object(node) | Binding::Instance(node, _)) => member(node, false),
+                    Some(Binding::Class(node) | Binding::ClassReceiver(node, _)) => {
+                        member(node, true)
+                    }
+                    Some(Binding::Value)
+                        if let Some(node) =
+                            self.instance_class(call.scope, call.position, object, writes) =>
+                    {
+                        member(node, false)
+                    }
                     None | Some(Binding::Import) => external(label),
                     Some(_) => unknown(Some(label)),
                 }
@@ -428,7 +446,21 @@ impl<'s> Collector<'s> {
             Callee::ThisMember(property) => {
                 let label = format!("this.{property}");
                 match self.scopes[call.scope].this {
-                    Some((container, is_static)) => member(container, property, is_static, label),
+                    Some((container, is_static)) => {
+                        self.member(container, property, is_static, label, writes)
+                    }
+                    None => unknown(Some(label)),
+                }
+            }
+            Callee::SuperMember(property) => {
+                let label = format!("super.{property}");
+                let base = self.scopes[call.scope].this.and_then(|(class, is_static)| {
+                    Some((self.base_class(class, writes)?, is_static))
+                });
+                match base {
+                    Some((class, is_static)) => {
+                        self.member(class, property, is_static, label, writes)
+                    }
                     None => unknown(Some(label)),
                 }
             }

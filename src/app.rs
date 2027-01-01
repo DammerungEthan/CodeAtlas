@@ -76,6 +76,9 @@ pub struct Document {
     pub find: String,
     /// The version of the file that is loaded or was last dismissed.
     stamp: Option<Stamp>,
+    /// Included files whose declarations were read, and their versions.
+    pub headers: Vec<(PathBuf, Option<Stamp>)>,
+    pub missing_headers: Vec<String>,
     checked: Instant,
     /// The file on disk is newer than what is shown.
     pub changed: bool,
@@ -89,7 +92,21 @@ impl Document {
         // Taken before reading, so a change made meanwhile is noticed.
         let stamp = file_loader::stamp(&path);
         let text = file_loader::load(&path).map_err(|e| fail(&e))?;
-        let analysis = analyzer::analyze_with_language(&text, language).map_err(|e| fail(&e))?;
+        let included = if language == Language::Cpp {
+            file_loader::headers(&path, &text)
+        } else {
+            file_loader::Headers::default()
+        };
+        let analysis = analyzer::analyze_with_headers(&text, language, &included.sources)
+            .map_err(|e| fail(&e))?;
+        let headers = included
+            .paths
+            .into_iter()
+            .map(|path| {
+                let stamp = file_loader::stamp(&path);
+                (path, stamp)
+            })
+            .collect();
         let graph = graph::build(&analysis);
         let view = GraphView::new(&graph);
         let source = SourceView::new(&text, language);
@@ -103,6 +120,8 @@ impl Document {
             search: String::new(),
             find: String::new(),
             stamp,
+            headers,
+            missing_headers: included.missing,
             checked: Instant::now(),
             changed: false,
             zoom: Zoom::default(),
@@ -189,7 +208,11 @@ impl Document {
     /// Notices that the file was saved since it was loaded.
     fn check_file(&mut self) {
         let current = file_loader::stamp(&self.path);
-        if current.is_some() && current != self.stamp {
+        let header_saved = self.headers.iter().any(|(path, stamp)| {
+            let current = file_loader::stamp(path);
+            current.is_some() && current != *stamp
+        });
+        if header_saved || (current.is_some() && current != self.stamp) {
             self.changed = true;
         }
     }
@@ -197,6 +220,9 @@ impl Document {
     /// Keeps showing the loaded version until the file changes again.
     fn dismiss_change(&mut self) {
         self.stamp = file_loader::stamp(&self.path);
+        for (path, stamp) in &mut self.headers {
+            *stamp = file_loader::stamp(path);
+        }
         self.changed = false;
     }
 
@@ -263,11 +289,11 @@ pub struct CodeAtlasApp {
 
 impl CodeAtlasApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::apply(&cc.egui_ctx);
         let settings_path = Settings::path();
         let settings = settings_path
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
+        theme::apply(&cc.egui_ctx, settings.light);
         cc.egui_ctx.set_zoom_factor(settings.interface_scale);
         Self {
             settings,
@@ -399,6 +425,7 @@ impl eframe::App for CodeAtlasApp {
         self.show_settings(ui.ctx());
         if let Some(document) = &mut self.document {
             document.view.floor = self.settings.floor;
+            document.source.set_light(!ui.visuals().dark_mode);
         }
 
         let reload_offered = self.watch_file(ui);
@@ -436,8 +463,12 @@ impl CodeAtlasApp {
             return;
         }
         let scale = self.settings.interface_scale;
+        let light = self.settings.light;
         if !settings::show(ctx, &mut self.settings_open, &mut self.settings) {
             return;
+        }
+        if self.settings.light != light {
+            theme::apply(ctx, self.settings.light);
         }
         if self.settings.interface_scale != scale {
             ctx.set_zoom_factor(self.settings.interface_scale);

@@ -9,8 +9,8 @@ use eframe::egui::{
 use petgraph::graph::NodeIndex;
 
 use super::{
-    GraphResponse, GraphView, INCOMING, Link, NODE_SIZE, OUTGOING, category_colors, dash_length,
-    edge_color, label,
+    GraphResponse, GraphView, INCOMING, Link, NODE_SIZE, NODE_TEXT, OUTGOING, category_colors,
+    dash_length, edge_color, label,
 };
 use crate::graph::{
     CodeGraph, EdgeKind,
@@ -373,7 +373,12 @@ impl GraphView {
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
         if self.floor {
-            self.paint_floor(&painter, rect, Color32::from_white_alpha(12));
+            let grid = if visuals.dark_mode {
+                Color32::from_white_alpha(12)
+            } else {
+                Color32::from_black_alpha(28)
+            };
+            self.paint_floor(&painter, rect, grid);
         }
 
         let crowded = self.links.len() > CROWDED;
@@ -440,7 +445,9 @@ impl GraphView {
             (n.min(*d), f.max(*d))
         });
         // Things farther away fade, which reinforces the perspective.
-        let fade = |depth: f32| 1.0 - 0.55 * ((depth - near) / (far - near).max(1.0));
+        // Less on a light background, where faded blocks would hide their names.
+        let most = if visuals.dark_mode { 0.55 } else { 0.15 };
+        let fade = |depth: f32| 1.0 - most * ((depth - near) / (far - near).max(1.0));
 
         for (depth, item) in items {
             match item {
@@ -450,7 +457,8 @@ impl GraphView {
                     if focus.is_some() {
                         strength = if touches { 1.0 } else { 0.1 };
                     }
-                    let color = edge_color(link.kind).gamma_multiply(strength * 0.85);
+                    let color =
+                        edge_color(link.kind, visuals.dark_mode).gamma_multiply(strength * 0.85);
                     // Lines and arrows shrink with distance, like what they join.
                     let near_end = blocks[link.to.index()]
                         .as_ref()
@@ -493,7 +501,7 @@ impl GraphView {
                     let related = incoming[index] || outgoing[index];
                     let (fill, border) = category_colors(info.category);
                     let (width, border) = if selected {
-                        (3.0, Color32::WHITE)
+                        (3.0, visuals.strong_text_color())
                     } else if incoming[index] {
                         (2.5, INCOMING)
                     } else if outgoing[index] {
@@ -523,7 +531,7 @@ impl GraphView {
                         painter.extend(face_shapes(quad, tone(lit), border));
                     }
                     if let Some(galley) = &labels[index] {
-                        let color = tone(visuals.strong_text_color());
+                        let color = tone(NODE_TEXT);
                         self.paint_label(&painter, rect, block, galley, color, atlas);
                     }
                 }

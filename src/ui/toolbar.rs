@@ -47,6 +47,23 @@ pub fn show(
             let name = document.path.file_name().unwrap_or_default();
             ui.weak(name.to_string_lossy())
                 .on_hover_text(document.path.display().to_string());
+            if !document.headers.is_empty() {
+                let paths: Vec<_> = document
+                    .headers
+                    .iter()
+                    .map(|(path, _)| path.display().to_string())
+                    .collect();
+                ui.weak(format!("headers: {}", paths.len()))
+                    .on_hover_text(paths.join("\n"));
+            }
+            if !document.missing_headers.is_empty() {
+                let missing = document.missing_headers.join("\n");
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("headers not found: {}", document.missing_headers.len()),
+                )
+                .on_hover_text(missing);
+            }
         }
     });
     if let Some(error) = error {
@@ -110,13 +127,17 @@ fn graph_controls(ui: &mut egui::Ui, document: &mut Document, action: &mut Optio
         }
     }
     ui.separator();
+    let dark = ui.visuals().dark_mode;
     let filters = &mut document.view.filters;
     for (value, text, kind) in [
         (&mut filters.calls, "Calls", EdgeKind::Call),
         (&mut filters.data_flow, "Data flow", EdgeKind::DataFlow),
         (&mut filters.returns, "Returns", EdgeKind::Return),
     ] {
-        ui.checkbox(value, egui::RichText::new(text).color(edge_color(kind)));
+        ui.checkbox(
+            value,
+            egui::RichText::new(text).color(edge_color(kind, dark)),
+        );
     }
     ui.checkbox(&mut filters.external, "External");
     ui.weak("dashed = not fully resolved");

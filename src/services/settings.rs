@@ -16,6 +16,8 @@ pub enum StartView {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
+    /// Light colors instead of the dark default.
+    pub light: bool,
     pub interface_scale: f32,
     pub start_view: StartView,
     pub calls: bool,
@@ -31,6 +33,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            light: false,
             interface_scale: 1.0,
             start_view: StartView::default(),
             calls: true,
@@ -76,6 +79,7 @@ impl Settings {
         for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
             let (key, value) = (key.trim(), value.trim());
             let flag = match key {
+                "light" => &mut settings.light,
                 "calls" => &mut settings.calls,
                 "data_flow" => &mut settings.data_flow,
                 "returns" => &mut settings.returns,
@@ -114,8 +118,9 @@ impl Settings {
             StartView::Functions => "functions",
         };
         format!(
-            "interface_scale = {}\nstart_view = {view}\ncalls = {}\ndata_flow = {}\n\
+            "light = {}\ninterface_scale = {}\nstart_view = {view}\ncalls = {}\ndata_flow = {}\n\
              returns = {}\nexternal = {}\nfloor = {}\nwatch_file = {}\n",
+            self.light,
             self.interface_scale,
             self.calls,
             self.data_flow,
@@ -134,6 +139,7 @@ mod tests {
     #[test]
     fn what_is_saved_is_read_back() {
         let settings = Settings {
+            light: true,
             interface_scale: 1.3,
             start_view: StartView::Space,
             returns: false,

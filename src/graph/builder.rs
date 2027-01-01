@@ -18,6 +18,7 @@ pub fn build(analysis: &Analysis) -> CodeGraph {
             name: function.name.clone(),
             category: match function.kind {
                 FunctionKind::ClassMethod | FunctionKind::ObjectMethod => NodeCategory::Method,
+                FunctionKind::Macro => NodeCategory::Macro,
                 _ => NodeCategory::Function,
             },
             parameters: function.parameters.clone(),

@@ -245,3 +245,127 @@ fn detects_cpp_files_and_survives_deep_nesting() {
     let nested = format!("{}{}", "namespace n {".repeat(500), "}".repeat(500));
     assert!(analyze(&nested).functions.is_empty());
 }
+
+#[test]
+fn building_an_object_calls_its_constructor() {
+    let class = "struct A { A() {} A(int x) {} };\n";
+    for body in [
+        "A a;",
+        "A a(1);",
+        "A a{1};",
+        "int n = 1; A a(n);",
+        "auto* a = new A(1);",
+        "A* a = new A;",
+        "use(A{1});",
+        "auto a = std::make_unique<A>(1);",
+        "auto a = A(1);",
+    ] {
+        let analysis = analyze(&format!("{class}void g() {{ {body} }}"));
+        assert!(
+            analysis
+                .calls
+                .iter()
+                .any(|c| matches!(c.target, CallTarget::Local(_))),
+            "{body}: {:?}",
+            analysis.calls
+        );
+    }
+    for body in [
+        "A* a;",
+        "A& r = other();",
+        "extern A a;",
+        "A f(int);",
+        "int x(1);",
+    ] {
+        let analysis = analyze(&format!("{class}void g() {{ {body} }}"));
+        assert!(
+            !analysis
+                .calls
+                .iter()
+                .any(|c| matches!(c.target, CallTarget::Local(_))),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn constructors_call_bases_and_members() {
+    let analysis = analyze(
+        "struct B { B(int) {} };\nstruct M { M(int) {} };\n\
+         struct D : B { D(int x) : B(x), m_(x) {} M m_; };",
+    );
+    assert_eq!(on_line(&analysis, 3), [LOCAL(0), LOCAL(1)]);
+}
+
+#[test]
+fn inherited_methods_and_fields_are_found() {
+    let base = "struct T { void hit() {} };\n\
+                struct B { void f() {} virtual void v() {} T t_; };\n\
+                struct D : public B { ";
+    assert_eq!(last(&format!("{base}void g() {{ f(); }} }};")), LOCAL(1));
+    assert_eq!(last(&format!("{base}void g() {{ v(); }} }};")), PARTIAL(2));
+    assert_eq!(
+        last(&format!("{base}void g() {{ t_.hit(); }} }};")),
+        LOCAL(0)
+    );
+    assert_eq!(
+        last(&format!("{base}}};\nvoid g(D& d) {{ d.f(); }}")),
+        LOCAL(1)
+    );
+    assert_eq!(last(&format!("{base}void g() {{ B::f(); }} }};")), LOCAL(1));
+    // Two bases with the same name: neither can be chosen.
+    let two = "struct A { void f() {} };\nstruct B { void f() {} };\n\
+               struct D : A, B { void g() { f(); } };";
+    assert!(!matches!(last(two).0, CallTarget::Local(id) if id < 2));
+}
+
+#[test]
+fn smart_pointers_and_chains_reach_the_method() {
+    let types = "struct T { void f() {} };\n\
+                 struct H { T t; T* get() { return &t; } };\n";
+    let call = |body: &str| last(&format!("{types}void g(H& h) {{ {body} }}"));
+    assert_eq!(call("h.t.f();"), LOCAL(0));
+    let chain = analyze(&format!("{types}void g(H& h) {{ h.get()->f(); }}"));
+    assert_eq!(on_line(&chain, 3), [LOCAL(0), LOCAL(1)]);
+    assert_eq!(call("std::unique_ptr<T> p; p->f();"), LOCAL(0));
+    assert_eq!(call("auto p = std::make_shared<T>(); p->f();"), LOCAL(0));
+    assert_eq!(call("std::optional<T> p; (*p).f();"), LOCAL(0));
+    assert_eq!(
+        call("std::unique_ptr<T> p; p.reset();"),
+        external("p.reset")
+    );
+    assert_eq!(call("h.missing.f();"), unknown("h.missing.f"));
+}
+
+#[test]
+fn headers_declare_but_add_no_functions() {
+    let header = "#pragma once\n#define API\nextern int total;\n\
+                  struct API Base { virtual void v(); void p(); };\n\
+                  class Shop : public Base { int n_ = count(); void run(); void step();\n\
+                  inline void helper() { run(); } };\n";
+    let source = "void Base::v() {}\nvoid Base::p() {}\nvoid Shop::step() {}\n\
+                  void Shop::run() {\n  step();\n  p();\n  v();\n  helper();\n}\n";
+    let analysis =
+        codeatlas::analyzer::analyze_with_headers(source, Language::Cpp, &[header.to_owned()])
+            .unwrap();
+    assert_eq!(analysis.functions.len(), 4);
+    assert_eq!(on_line(&analysis, 5), [LOCAL(2)]);
+    assert_eq!(on_line(&analysis, 6), [LOCAL(1)]);
+    assert_eq!(on_line(&analysis, 7), [PARTIAL(0)]);
+    // Defined in the header.
+    assert_eq!(on_line(&analysis, 8), [external("helper")]);
+    assert_eq!(analysis.calls.len(), 4);
+}
+
+#[test]
+fn macros_are_nodes_and_annotations_do_not_hide_code() {
+    let analysis = analyze(
+        "#define EXPORT\nvoid log(int) {}\n#define TRACE(x) \\\n  log(x)\n\
+         struct EXPORT A { void f() { TRACE(1); } };\n",
+    );
+    assert!(analysis.syntax_issues.is_empty());
+    assert_eq!(names(&analysis), ["log", "TRACE", "A::f"]);
+    assert_eq!(analysis.functions[1].kind, FunctionKind::Macro);
+    assert_eq!(on_line(&analysis, 3), [LOCAL(0)]);
+    assert_eq!(on_line(&analysis, 5), [LOCAL(1)]);
+}

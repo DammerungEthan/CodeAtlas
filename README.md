@@ -59,7 +59,7 @@ Open one to see what reaches it, where its results go, its parameters and return
 - **Find any node** by name (Ctrl+F) and **focus** on it and its neighbors (F).
 - **Stays current:** it notices when the file is saved and offers to reload it (F5).
 - **Syntax highlighting** with line navigation from the inspector.
-- **Settings:** interface size, the view and relationships a file opens with, the 3D grid and change notices.
+- **Settings:** light or dark theme, interface size, the view and relationships a file opens with, the 3D grid and change notices.
 - **Honest results:** dashed lines mark whatever could not be fully established.
 - **Broken files welcome:** syntax errors are listed and the rest is still analyzed.
 
@@ -102,8 +102,8 @@ cargo run --release
 
 | Area | Supported |
 | --- | --- |
-| Functions | JavaScript declarations, expressions, arrows, class and object methods; Python functions, async functions, class methods and lambdas; C++ functions, methods, constructors, operators, templates and lambdas |
-| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable; C++ namespaces, classes, members of variables with a written type, and overloads that differ in argument count |
+| Functions | JavaScript declarations, expressions, arrows, class and object methods; Python functions, async functions, class methods and lambdas; C++ functions, methods, constructors, operators, templates, lambdas and function-like macros |
+| Calls | Direct calls with lexical scoping, immediately invoked functions, JavaScript members and Python `self`, `cls` and class members where identifiable; C++ namespaces, classes and inheritance, constructors, variables with a written type, smart pointers, chains such as `a.b()->c()`, and overloads that differ in argument count |
 | Returns | `return` expressions, JavaScript arrow bodies and Python lambda bodies, and C++ `co_return`, summarized as written |
 | Data flow | Call results through variables and aliases, nested calls, `await`, conditional and logical expressions, parameters passed on |
 
@@ -115,9 +115,10 @@ Every relationship carries a confidence level:
 
 ## Known limitations
 
-- One file at a time. Imports and `#include` are not followed; JSX, TypeScript and C are not targets.
-- C++ is read without a compiler or preprocessor: macros appear as external calls, both sides of `#if` are read, and what a header declares (base classes, `virtual`, overloads) is unknown.
-- In C++, overloads with the same argument count are unresolved, and inherited methods, objects held in members, smart pointers, chains such as `a.b.f()`, implicit operator calls and construction without call syntax (`Type x(1);`, `new Type`) create no resolved call edges. Values written through reference parameters are not followed.
+- One file is shown at a time. Imports are not followed; JSX, TypeScript and C are not targets.
+- C++ is read without a compiler. Of the `#include "..."` files, found beside the file or in an `include` folder, only declarations are used; system headers are not read.
+- There is no full preprocessor: both sides of `#if` are read, macros without parameters are not expanded (those that only annotate a declaration are removed), and calls made inside a macro are shown from the macro.
+- In C++, overloads with the same argument count are unresolved. Container elements, implicit operator and destructor calls, and default construction of fields create no resolved call edges. Values written through reference parameters are not followed.
 - Python member calls are partial. Dynamic dispatch, inheritance, decorators and instance construction are not fully resolved. Comprehensions and advanced Python binding patterns have limited support.
 - JavaScript `new` expressions and callbacks passed as arguments create no call edges.
 - Calls on constructed instances, inherited methods and `super` are not resolved.

@@ -35,10 +35,12 @@ pub fn show(ctx: &egui::Context, open: &mut bool, settings: &mut Settings) -> bo
                     *scale = next.clamp(SCALE_RANGE.0, SCALE_RANGE.1);
                 }
             });
+            ui.checkbox(&mut settings.light, "Light theme");
             ui.checkbox(&mut settings.floor, "Grid under the 3D graph");
             ui.checkbox(&mut settings.watch_file, "Notice changes to the open file");
 
             ui.separator();
+            let dark = ui.visuals().dark_mode;
             ui.strong("When a file is opened");
             ui.horizontal(|ui| {
                 ui.label("View");
@@ -59,7 +61,10 @@ pub fn show(ctx: &egui::Context, open: &mut bool, settings: &mut Settings) -> bo
                 ),
                 (&mut settings.returns, "Show returns", EdgeKind::Return),
             ] {
-                ui.checkbox(value, egui::RichText::new(text).color(edge_color(kind)));
+                ui.checkbox(
+                    value,
+                    egui::RichText::new(text).color(edge_color(kind, dark)),
+                );
             }
             ui.checkbox(&mut settings.external, "Show external calls");
 

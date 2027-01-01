@@ -19,6 +19,8 @@ const NODE_SIZE: Vec2 = vec2(190.0, 40.0);
 const ZOOM_RANGE: (f32, f32) = (0.1, 3.0);
 const MAX_LABEL: usize = 24;
 
+/// Text on a node, whose fill is dark in both themes.
+const NODE_TEXT: Color32 = Color32::from_gray(240);
 const INCOMING: Color32 = Color32::from_rgb(200, 130, 255);
 const OUTGOING: Color32 = Color32::from_rgb(80, 220, 220);
 
@@ -41,8 +43,12 @@ pub enum ViewPreset {
     Above,
 }
 
-pub fn edge_color(kind: EdgeKind) -> Color32 {
+pub fn edge_color(kind: EdgeKind, dark: bool) -> Color32 {
+    // The light shades would be too pale on a light background.
     match kind {
+        EdgeKind::Call if !dark => Color32::from_rgb(35, 100, 200),
+        EdgeKind::DataFlow if !dark => Color32::from_rgb(190, 105, 0),
+        EdgeKind::Return if !dark => Color32::from_rgb(30, 135, 55),
         EdgeKind::Call => Color32::from_rgb(100, 160, 255),
         EdgeKind::DataFlow => Color32::from_rgb(255, 170, 70),
         EdgeKind::Return => Color32::from_rgb(120, 210, 130),
@@ -381,7 +387,7 @@ impl GraphView {
             let touches = self
                 .selected
                 .is_some_and(|s| s == link.from || s == link.to);
-            let mut color = edge_color(link.kind);
+            let mut color = edge_color(link.kind, ui.visuals().dark_mode);
             if self.selected.is_some() && !touches {
                 color = color.gamma_multiply(0.15);
             }
@@ -433,7 +439,7 @@ impl GraphView {
             let related = incoming[index] || outgoing[index];
             let (fill, border) = category_colors(info.category);
             let border = if selected {
-                Stroke::new(3.0, Color32::WHITE)
+                Stroke::new(3.0, visuals.strong_text_color())
             } else if incoming[index] {
                 Stroke::new(2.5, INCOMING)
             } else if outgoing[index] {
@@ -461,7 +467,7 @@ impl GraphView {
                     Align2::CENTER_CENTER,
                     label(&info.name),
                     FontId::monospace(font_size),
-                    dim(visuals.strong_text_color()),
+                    dim(NODE_TEXT),
                 );
             }
         }
@@ -478,6 +484,10 @@ pub fn category_colors(category: NodeCategory) -> (Color32, Color32) {
         NodeCategory::Method => (
             Color32::from_rgb(58, 42, 78),
             Color32::from_rgb(140, 105, 180),
+        ),
+        NodeCategory::Macro => (
+            Color32::from_rgb(76, 60, 30),
+            Color32::from_rgb(180, 145, 80),
         ),
         NodeCategory::EntryPoint => (
             Color32::from_rgb(34, 68, 52),

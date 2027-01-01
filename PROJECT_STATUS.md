@@ -4,7 +4,8 @@
 
 ## Completed
 - File loading with native dialog and error messages.
-- C++ parsing: functions, methods, lambdas, namespaces, classes, overloads by argument count and limited data flow.
+- C++ parsing: functions, methods, lambdas, macros, namespaces, classes, inheritance, constructors, local headers, smart pointers, chains, overloads by argument count and limited data flow.
+- Light theme.
 - Settings window, saved to `codeatlas/settings.conf` in the system configuration folder.
 - JavaScript and Python parsing, function extraction, calls and limited data flow.
 - Tree-sitter extraction of functions, parameters, returns, source locations and syntax errors.
@@ -26,7 +27,7 @@
 - Drag and drop does not work on Wayland, and has not been tried by hand on X11 or Windows.
 See the README. Additional implementation limits:
 - Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
-- C++: headers and macros are not expanded; see the README for what is not resolved.
+- C++: no full preprocessor and only local headers; see the README for what is not resolved.
 - Columns are counted in bytes.
 - The 3D view takes about 23 ms per frame with 2000 functions.
 - At most 50 syntax errors and 32 origins per consumed value are reported.
@@ -40,7 +41,8 @@ See the README. Additional implementation limits:
 - Linux (local): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`.
 - Manual (Linux, virtual display): 2D, 3D, function gallery and pages with `examples/library.js`; search, reload notice and F5; `tests/fixtures/example.py` in 2D, 3D and the gallery; 3D zoom with the buttons and the wheel.
 - Manual (0.3.0): `tests/fixtures/example.cpp` in 2D and 3D; settings window, saved values restored after a restart.
-- Analysis of the 802 system C++ headers in `/usr/include/c++` finished without failures.
+- Analysis of the 802 system C++ headers in `/usr/include/c++` finished without failures, with and without following their includes.
+- Manual: light theme in 2D, 3D and the gallery; a two-file project with a header, a macro and a missing include.
 
 ## Next task
 Try C++, the 3D and the function views on real files and record what is hard to read.

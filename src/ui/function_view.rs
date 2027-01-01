@@ -12,7 +12,7 @@ use eframe::egui::{
 
 use super::{inspector, zoom};
 use crate::app::{Action, Document, ViewMode};
-use crate::editor::source_view::scaled;
+use crate::editor::source_view::{highlight_color, scaled};
 
 const CARD: egui::Vec2 = vec2(270.0, 92.0);
 /// Neighbors drawn per side; the tables below list all of them.
@@ -149,8 +149,10 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
     let (fill, accent) = category_colors(info.category);
     let painter = ui.painter_at(rect);
     let corner = CornerRadius::same(10);
-    let background = if response.hovered() {
+    let background = if response.hovered() && ui.visuals().dark_mode {
         fill
+    } else if response.hovered() {
+        ui.visuals().widgets.hovered.bg_fill
     } else {
         ui.visuals().faint_bg_color
     };
@@ -204,7 +206,7 @@ fn card(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> egui::Respon
         69.0,
         format!("called by {callers} · calls {callees}"),
         FontId::proportional(12.0 * z),
-        edge_color(EdgeKind::Call),
+        edge_color(EdgeKind::Call, ui.visuals().dark_mode),
     );
     response.on_hover_text(signature_text(document, node))
 }
@@ -369,7 +371,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
                     &painter,
                     from + vec2(0.0, lane),
                     to + vec2(0.0, lane),
-                    edge_color(*kind),
+                    edge_color(*kind, ui.visuals().dark_mode),
                     neighbor.resolved,
                 );
             }
@@ -412,7 +414,7 @@ fn diagram(ui: &mut egui::Ui, document: &Document, node: NodeIndex) -> Option<No
     painter.rect_stroke(
         center,
         CornerRadius::same(8),
-        Stroke::new(2.0, Color32::WHITE),
+        Stroke::new(2.0, ui.visuals().strong_text_color()),
         StrokeKind::Outside,
     );
     clicked
@@ -497,7 +499,7 @@ fn code(ui: &mut egui::Ui, document: &mut Document, first: usize, last: usize) {
                 rect.max.x = ui.clip_rect().max.x;
                 ui.painter().set(
                     background,
-                    Shape::rect_filled(rect, 0.0, Color32::from_rgb(52, 62, 90)),
+                    Shape::rect_filled(rect, 0.0, highlight_color(ui.visuals())),
                 );
             }
         }

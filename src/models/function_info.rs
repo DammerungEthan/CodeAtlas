@@ -10,6 +10,8 @@ pub enum FunctionKind {
     Expression,
     Arrow,
     Lambda,
+    /// A function-like C or C++ macro.
+    Macro,
     ClassMethod,
     ObjectMethod,
 }
@@ -21,6 +23,7 @@ impl fmt::Display for FunctionKind {
             Self::Expression => "function expression",
             Self::Arrow => "arrow function",
             Self::Lambda => "lambda",
+            Self::Macro => "macro",
             Self::ClassMethod => "class method",
             Self::ObjectMethod => "object method",
         })

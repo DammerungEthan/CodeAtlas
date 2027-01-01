@@ -9,7 +9,7 @@ const MAX_HIGHLIGHTED_BYTES: usize = 1 << 20;
 const MAX_HIGHLIGHTED_LINE: usize = 2_000;
 
 /// One layout job per source line, prefixed with its line number.
-pub fn highlight(source: &str, language: Language) -> Vec<LayoutJob> {
+pub fn highlight(source: &str, language: Language, light: bool) -> Vec<LayoutJob> {
     let syntaxes = SyntaxSet::load_defaults_newlines();
     let themes = ThemeSet::load_defaults();
     let mut highlighter = syntaxes
@@ -18,19 +18,27 @@ pub fn highlight(source: &str, language: Language) -> Vec<LayoutJob> {
             Language::Python => "py",
             Language::Cpp => "cpp",
         })
-        .zip(themes.themes.get("base16-ocean.dark"))
+        .zip(themes.themes.get(if light {
+            "base16-ocean.light"
+        } else {
+            "base16-ocean.dark"
+        }))
         .filter(|_| source.len() <= MAX_HIGHLIGHTED_BYTES)
         .map(|(syntax, theme)| HighlightLines::new(syntax, theme));
 
     let width = source.lines().count().to_string().len();
-    let plain = Color32::from_gray(190);
+    let plain = Color32::from_gray(if light { 60 } else { 190 });
     source
         .split_inclusive('\n')
         .enumerate()
         .map(|(index, line)| {
             let mut job = LayoutJob::default();
             let number = format!("{:>width$}  ", index + 1);
-            append(&mut job, &number, Color32::from_gray(100));
+            append(
+                &mut job,
+                &number,
+                Color32::from_gray(if light { 140 } else { 100 }),
+            );
 
             let text = line.trim_end_matches(['\n', '\r']);
             // A skipped line would corrupt the parser state, so give up.
@@ -72,7 +80,7 @@ mod tests {
 
     #[test]
     fn keeps_one_numbered_job_per_line() {
-        let jobs = highlight("const a = 'x';\r\n\r\nf(a);", Language::JavaScript);
+        let jobs = highlight("const a = 'x';\r\n\r\nf(a);", Language::JavaScript, false);
         let text: Vec<_> = jobs.iter().map(|job| job.text.as_str()).collect();
         assert_eq!(text, ["1  const a = 'x';", "2  ", "3  f(a);"]);
         assert!(jobs[0].sections.len() > 2, "no colors applied");
@@ -80,13 +88,17 @@ mod tests {
 
     #[test]
     fn highlights_python() {
-        let jobs = highlight("def greet(name):\n    return name\n", Language::Python);
+        let jobs = highlight(
+            "def greet(name):\n    return name\n",
+            Language::Python,
+            true,
+        );
         assert_eq!(jobs.len(), 2);
         assert!(jobs[0].sections.len() > 2);
     }
 
     #[test]
     fn empty_source_has_no_lines() {
-        assert!(highlight("", Language::JavaScript).is_empty());
+        assert!(highlight("", Language::JavaScript, false).is_empty());
     }
 }

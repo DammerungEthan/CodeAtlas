@@ -65,7 +65,9 @@ impl Collector<'_> {
         while let Some((node, certain)) = pending.pop() {
             let node = unparenthesized(node);
             let origin = match node.kind() {
-                "call_expression" | "call" => Origin::Call(node.id()),
+                "call_expression" | "call" | "new_expression" | "compound_literal_expression" => {
+                    Origin::Call(node.id())
+                }
                 "identifier" | "shorthand_property_identifier" => Origin::Variable {
                     scope,
                     name: self.text(node),

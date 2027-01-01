@@ -13,6 +13,8 @@ use crate::models::{CallTarget, Confidence, FunctionInfo, FunctionKind};
 
 #[derive(Default)]
 pub(super) struct Symbols {
+    /// Reading an included header: only its declarations are kept.
+    pub(super) header: bool,
     /// Namespaces and classes around the current node, by syntax depth.
     frames: Vec<Frame>,
     /// Overloads by qualified name.
@@ -20,8 +22,10 @@ pub(super) struct Symbols {
     classes: HashMap<String, Class>,
     namespaces: HashSet<String>,
     usings: Vec<String>,
-    /// Declared type of a variable, and whether it is a pointer or reference.
-    types: HashMap<(usize, String), (String, bool)>,
+    /// Declared type of a variable.
+    types: HashMap<(usize, String), VarType>,
+    /// Function-like macros of the file; `None` marks a redefinition.
+    macros: HashMap<String, Option<usize>>,
     /// `(function, qualified name, containing namespace or class)`.
     names: Vec<(usize, String, String)>,
 }
@@ -34,7 +38,20 @@ struct Frame {
 
 struct Class {
     scope: usize,
-    has_base: bool,
+    /// Base classes as written.
+    bases: Vec<String>,
+}
+
+/// What is written about the type of a variable or result.
+#[derive(Clone)]
+struct VarType {
+    name: String,
+    /// Namespace or class where the name was written.
+    context: String,
+    /// A pointer or reference, so the object may be of a derived class.
+    indirect: bool,
+    /// A smart pointer or `optional`, whose object is reached with `->`.
+    wrapper: bool,
 }
 
 struct Signature {
@@ -43,6 +60,7 @@ struct Signature {
     most: usize,
     definitions: Vec<usize>,
     is_virtual: bool,
+    returns: Option<VarType>,
 }
 
 pub(super) struct CppCall {
@@ -56,13 +74,65 @@ pub(super) struct CppCall {
 
 enum Target {
     Name(String),
+    /// `a.b()->c()`: what the chain starts at, its links and the method.
     Member {
-        object: String,
-        property: String,
+        root: Root,
+        /// Each link and whether it is reached through `->`.
+        steps: Vec<(Step, bool)>,
+        method: String,
         arrow: bool,
+        label: String,
     },
-    This(String),
     Qualified(Vec<String>),
+    /// An object being built, by the name of its class.
+    Construct(String),
+}
+
+enum Root {
+    Variable(String),
+    This,
+    Call(String, usize),
+}
+
+enum Step {
+    Field(String),
+    Call(String, usize),
+}
+
+/// Where a class or its bases declare a member.
+enum Owner {
+    In(String),
+    /// Not declared; `unseen` when a base that could declare it is not known.
+    Missing {
+        unseen: bool,
+    },
+}
+
+/// Standard types that stand for the object they hold.
+const WRAPPERS: [&str; 4] = ["unique_ptr", "shared_ptr", "weak_ptr", "optional"];
+const MAKERS: [&str; 2] = ["make_unique", "make_shared"];
+
+/// The first template argument of `name<T>`, however it is qualified, when
+/// `name` is one of `accepted`.
+fn template_argument<'a>(mut node: Node<'a>, source: &str, accepted: &[&str]) -> Option<Node<'a>> {
+    while node.kind() == "qualified_identifier" {
+        node = node.child_by_field_name("name")?;
+    }
+    if !matches!(node.kind(), "template_type" | "template_function") {
+        return None;
+    }
+    let name = node.child_by_field_name("name")?;
+    if !accepted.contains(&source.get(name.byte_range())?) {
+        return None;
+    }
+    let first = named(node.child_by_field_name("arguments")?)
+        .into_iter()
+        .next()?;
+    first.child_by_field_name("type")
+}
+
+fn last_part(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
 }
 
 fn join(prefix: &str, name: &str) -> String {
@@ -91,6 +161,25 @@ impl Collector<'_> {
             return;
         }
         match node.kind() {
+            "new_expression" => {
+                if let Some(kind) = node.child_by_field_name("type") {
+                    let arguments = node
+                        .child_by_field_name("arguments")
+                        .map_or_else(Vec::new, named);
+                    let kind = cpp::segments(kind, self.source).join("::");
+                    self.cpp_construct(node, scope, &kind, arguments);
+                }
+            }
+            "compound_literal_expression" => {
+                if let Some(kind) = node.child_by_field_name("type") {
+                    let arguments = node
+                        .child_by_field_name("value")
+                        .map_or_else(Vec::new, named);
+                    let kind = cpp::segments(kind, self.source).join("::");
+                    self.cpp_construct(node, scope, &kind, arguments);
+                }
+            }
+            "field_initializer" => self.cpp_initializer(node, scope),
             "namespace_definition" => {
                 if let Some(name) = node.child_by_field_name("name") {
                     let mut prefix = self.cpp_prefix().to_owned();
@@ -113,14 +202,18 @@ impl Collector<'_> {
                 if let Some(name) = node.child_by_field_name("name") {
                     let name = cpp::segments(name, self.source).join("::");
                     let prefix = join(self.cpp_prefix(), &name);
-                    let has_base = named(node)
-                        .iter()
-                        .any(|child| child.kind() == "base_class_clause");
+                    let bases = named(node)
+                        .into_iter()
+                        .filter(|child| child.kind() == "base_class_clause")
+                        .flat_map(named)
+                        .filter(|child| child.kind() != "access_specifier")
+                        .map(|base| cpp::segments(base, self.source).join("::"))
+                        .collect();
                     self.cpp.classes.insert(
                         prefix.clone(),
                         Class {
                             scope: inner,
-                            has_base,
+                            bases,
                         },
                     );
                     self.cpp.frames.push(Frame {
@@ -128,6 +221,20 @@ impl Collector<'_> {
                         prefix: prefix.clone(),
                         class: Some(prefix),
                     });
+                }
+                // Constructors are usually written above the fields they fill.
+                for field in node
+                    .child_by_field_name("body")
+                    .map_or_else(Vec::new, named)
+                {
+                    if field.kind() == "field_declaration" {
+                        let mut cursor = field.walk();
+                        for declarator in field.children_by_field_name("declarator", &mut cursor) {
+                            if cpp::function_declarator(declarator).is_none() {
+                                self.cpp_type(field, inner, declarator);
+                            }
+                        }
+                    }
                 }
             }
             "compound_statement" | "for_statement" | "if_statement" | "while_statement"
@@ -166,6 +273,10 @@ impl Collector<'_> {
                     .collect();
                 for declarator in declarators {
                     match cpp::function_declarator(declarator) {
+                        // `Type name(argument);` building an object.
+                        Some(built)
+                            if self.scopes[scope].function.is_some()
+                                && self.cpp_built(node, built, scope) => {}
                         // A prototype, outside any function body.
                         Some(prototype) if self.scopes[scope].function.is_none() => {
                             let name = cpp::declared_name(prototype, self.source).join("::");
@@ -174,7 +285,6 @@ impl Collector<'_> {
                                 self.cpp_register(node, prototype, key, None);
                             }
                         }
-                        // Also `Type name(argument);`, which reads the same.
                         _ => self.cpp_declare(node, scope, declarator),
                     }
                 }
@@ -204,6 +314,7 @@ impl Collector<'_> {
                 }
             }
             "call_expression" => self.cpp_call(node, scope),
+            "preproc_function_def" => self.cpp_macro(node, depth),
             _ => {}
         }
     }
@@ -225,6 +336,12 @@ impl Collector<'_> {
         key: String,
         definition: Option<usize>,
     ) {
+        let returns = node.child_by_field_name("type").and_then(|kind| {
+            let indirect = node
+                .child_by_field_name("declarator")
+                .is_some_and(|d| matches!(d.kind(), "pointer_declarator" | "reference_declarator"));
+            self.var_type(kind, indirect)
+        });
         let shape = cpp::shape(declarator, self.source);
         let mut cursor = node.walk();
         let mut is_virtual = node.children(&mut cursor).any(|c| c.kind() == "virtual");
@@ -243,6 +360,7 @@ impl Collector<'_> {
                     most: shape.most,
                     definitions: Vec::new(),
                     is_virtual: false,
+                    returns: None,
                 });
                 overloads.len() - 1
             });
@@ -250,11 +368,23 @@ impl Collector<'_> {
         // Defaults are usually written on the prototype only.
         signature.required = signature.required.min(shape.required);
         signature.is_virtual |= is_virtual;
+        signature.returns = returns.or(signature.returns.take());
         signature.definitions.extend(definition);
     }
 
     fn cpp_function(&mut self, node: Node<'_>, depth: usize, id: usize) {
         let outer = self.current();
+        if self.cpp.header {
+            // Declared for the file being shown, but defined elsewhere.
+            if node.kind() == "function_definition"
+                && let Some(declarator) = cpp::definition_declarator(node)
+            {
+                let name = cpp::declared_name(declarator, self.source).join("::");
+                let key = join(self.cpp_prefix(), &name);
+                self.cpp_register(node, declarator, key, None);
+            }
+            return;
+        }
         self.function_nodes.insert(node.id(), id);
         let mut out_of_line = None;
         let declarator = if node.kind() == "lambda_expression" {
@@ -317,6 +447,28 @@ impl Collector<'_> {
         }
     }
 
+    /// The type named by a type node.
+    fn var_type(&self, mut kind: Node<'_>, mut indirect: bool) -> Option<VarType> {
+        if matches!(
+            kind.kind(),
+            "class_specifier" | "struct_specifier" | "union_specifier"
+        ) {
+            kind = kind.child_by_field_name("name")?;
+        }
+        let held = template_argument(kind, self.source, &WRAPPERS);
+        let wrapper = held.is_some();
+        if let Some(held) = held {
+            kind = held;
+            indirect = true;
+        }
+        Some(VarType {
+            name: cpp::segments(kind, self.source).join("::"),
+            context: self.cpp_prefix().to_owned(),
+            indirect,
+            wrapper,
+        })
+    }
+
     /// Records the class a variable is declared with, when it is written down.
     fn cpp_type(&mut self, declaration: Node<'_>, scope: usize, declarator: Node<'_>) {
         let Some((name, mut indirect)) = cpp::declarator_name(declarator) else {
@@ -325,37 +477,234 @@ impl Collector<'_> {
         let Some(mut kind) = declaration.child_by_field_name("type") else {
             return;
         };
+        let mut wrapper = false;
         if kind.kind() == "placeholder_type_specifier" {
             let Some(value) = declarator.child_by_field_name("value") else {
                 return;
             };
-            let field = match value.kind() {
+            let found = match value.kind() {
                 "new_expression" => {
                     indirect = true;
-                    "type"
+                    value.child_by_field_name("type")
                 }
-                "compound_literal_expression" => "type",
-                // `Type(...)`; kept only if it turns out to name a class.
-                "call_expression" => "function",
-                _ => return,
+                "compound_literal_expression" => value.child_by_field_name("type"),
+                // `Type(...)`, a function's result or `make_unique<Type>()`.
+                "call_expression" => value.child_by_field_name("function").map(|callee| {
+                    match template_argument(callee, self.source, &MAKERS) {
+                        Some(made) => {
+                            wrapper = true;
+                            indirect = true;
+                            made
+                        }
+                        None => callee,
+                    }
+                }),
+                _ => None,
             };
-            let Some(found) = value.child_by_field_name(field) else {
+            let Some(found) = found else {
                 return;
             };
             kind = found;
         }
-        if matches!(
-            kind.kind(),
-            "class_specifier" | "struct_specifier" | "union_specifier"
-        ) {
-            let Some(named) = kind.child_by_field_name("name") else {
-                return;
-            };
-            kind = named;
-        }
-        let kind = cpp::segments(kind, self.source).join("::");
+        let Some(mut found) = self.var_type(kind, indirect) else {
+            return;
+        };
+        found.wrapper |= wrapper;
         let name = self.text(name);
-        self.cpp.types.insert((scope, name), (kind, indirect));
+        self.cpp.types.insert((scope, name), found);
+    }
+
+    /// The class `written` names from `context`, if the file declares it.
+    fn cpp_class(&self, context: &str, written: &str) -> Option<String> {
+        enclosing(context)
+            .chain(self.cpp.usings.iter().map(String::as_str))
+            .map(|prefix| join(prefix, written))
+            .find(|key| self.cpp.classes.contains_key(key))
+    }
+
+    fn cpp_constructed(&self, class: &str) -> bool {
+        self.cpp
+            .functions
+            .contains_key(&join(class, last_part(class)))
+    }
+
+    fn push_cpp_call(
+        &mut self,
+        node: Node<'_>,
+        scope: usize,
+        target: Option<(Target, usize)>,
+        context: String,
+        immediate: Option<usize>,
+    ) {
+        let callee = match target {
+            Some((target, arguments)) => Callee::Cpp(CppCall {
+                target,
+                arguments,
+                context,
+                class: self.cpp.frames.last().and_then(|f| f.class.clone()),
+            }),
+            None => Callee::Dynamic,
+        };
+        let call = PendingCall {
+            scope,
+            position: node.start_byte(),
+            callee,
+            location: SourceLocation::of(node),
+        };
+        self.calls.push((call, immediate));
+    }
+
+    fn cpp_arguments(&mut self, node: Node<'_>, scope: usize, arguments: &[Node<'_>]) {
+        for &argument in arguments {
+            let sources = self.sources(argument, scope);
+            if !sources.is_empty() {
+                self.sinks.push(Sink {
+                    sources,
+                    consumer: Some(node.id()),
+                });
+            }
+        }
+    }
+
+    /// A call to the constructor of `written`, when the file declares one.
+    fn cpp_construct(
+        &mut self,
+        node: Node<'_>,
+        scope: usize,
+        written: &str,
+        arguments: Vec<Node<'_>>,
+    ) {
+        if self.cpp.header {
+            return;
+        }
+        let context = self.cpp_prefix().to_owned();
+        let Some(class) = self.cpp_class(&context, written) else {
+            return;
+        };
+        if !self.cpp_constructed(&class) {
+            return;
+        }
+        let target = Some((Target::Construct(class), arguments.len()));
+        self.call_nodes.insert(node.id(), self.calls.len());
+        self.push_cpp_call(node, scope, target, context, None);
+        self.cpp_arguments(node, scope, &arguments);
+    }
+
+    /// `Type name(a, b);` parses as a prototype when the arguments are plain
+    /// names. Reports whether it was taken as building an object.
+    fn cpp_built(&mut self, declaration: Node<'_>, declarator: Node<'_>, scope: usize) -> bool {
+        let (Some(kind), Some(name)) = (
+            declaration.child_by_field_name("type"),
+            declarator.child_by_field_name("declarator"),
+        ) else {
+            return false;
+        };
+        if name.kind() != "identifier" {
+            return false;
+        }
+        let context = self.cpp_prefix().to_owned();
+        let written = cpp::segments(kind, self.source).join("::");
+        if self
+            .cpp_class(&context, &written)
+            .is_none_or(|class| !self.cpp_constructed(&class))
+        {
+            return false;
+        }
+        let parameters = cpp::parameter_nodes(declarator);
+        let mut values = Vec::with_capacity(parameters.len());
+        for parameter in &parameters {
+            let argument = parameter.child_by_field_name("type");
+            match argument {
+                Some(argument)
+                    if argument.kind() == "type_identifier"
+                        && parameter.child_by_field_name("declarator").is_none()
+                        && self.cpp_class(&context, &self.text(argument)).is_none() =>
+                {
+                    values.push(argument);
+                }
+                _ => return false,
+            }
+        }
+        for value in values {
+            let line = value.start_position().row + 1;
+            self.reads.push((scope, self.text(value), line));
+        }
+        self.written_nodes.insert(name.id());
+        self.cpp_type(declaration, scope, name);
+        let label = self.text(name);
+        self.declare(scope, label, Binding::Value);
+        let count = parameters.len();
+        if let Some(class) = self.cpp_class(&context, &written) {
+            self.push_cpp_call(
+                declarator,
+                scope,
+                Some((Target::Construct(class), count)),
+                context,
+                None,
+            );
+        }
+        true
+    }
+
+    /// `: Base(x), member_(y)` in a constructor.
+    fn cpp_initializer(&mut self, node: Node<'_>, scope: usize) {
+        let parts = named(node);
+        let (Some(&name), Some(&list)) = (parts.first(), parts.last()) else {
+            return;
+        };
+        let Some(class) = self.cpp.frames.last().and_then(|f| f.class.clone()) else {
+            return;
+        };
+        let name = cpp::segments(name, self.source).join("::");
+        let field = self
+            .cpp
+            .classes
+            .get(&class)
+            .and_then(|c| self.cpp.types.get(&(c.scope, name.clone())));
+        let written = match field {
+            Some(field) if field.indirect => return,
+            Some(field) => field.name.clone(),
+            // A base class, or this class delegating to itself.
+            None => name,
+        };
+        self.cpp_construct(node, scope, &written, named(list));
+    }
+
+    /// A function-like macro and the calls its replacement makes.
+    fn cpp_macro(&mut self, node: Node<'_>, depth: usize) {
+        if self.cpp.header {
+            return;
+        }
+        let Some(name) = node.child_by_field_name("name") else {
+            return;
+        };
+        let name = self.text(name);
+        let id = self.macro_ids.get(&node.id()).copied();
+        let Some(id) = id else {
+            return;
+        };
+        self.cpp
+            .macros
+            .entry(name)
+            .and_modify(|existing| *existing = None)
+            .or_insert(Some(id));
+        let parameters: Vec<String> = node
+            .child_by_field_name("parameters")
+            .map_or_else(Vec::new, named)
+            .into_iter()
+            .map(|p| self.text(p))
+            .collect();
+        let Some(body) = node.child_by_field_name("value") else {
+            return;
+        };
+        let scope = self.push_scope(depth, Some((id, None)));
+        for (callee, arguments) in cpp::replacement_calls(self.text(body).as_str()) {
+            if parameters.contains(&callee) {
+                continue;
+            }
+            let target = Some((Target::Name(callee), arguments));
+            self.push_cpp_call(node, scope, target, String::new(), None);
+        }
     }
 
     fn cpp_declare(&mut self, declaration: Node<'_>, scope: usize, declarator: Node<'_>) {
@@ -395,6 +744,11 @@ impl Collector<'_> {
         };
         self.written_nodes.insert(name.id());
         self.cpp_type(declaration, scope, declarator);
+        // A header's globals would clash with their definitions.
+        if self.cpp.header && declaration.kind() != "field_declaration" {
+            return;
+        }
+        self.cpp_default_construction(declaration, scope, declarator);
         // The lambda is bound when it is visited.
         if value.is_some_and(|v| v.kind() == "lambda_expression") && target.kind() == "identifier" {
             return;
@@ -409,6 +763,9 @@ impl Collector<'_> {
         let Some(mut value) = value else {
             return;
         };
+        if self.cpp.header {
+            return;
+        }
         // `auto x{f()};` keeps the result; `Type x{f()};` builds from it.
         let plain = declaration.child_by_field_name("type").is_some_and(|t| {
             matches!(
@@ -430,6 +787,52 @@ impl Collector<'_> {
             position: name.start_byte(),
             initializer: true,
         });
+    }
+
+    /// `Type x;`, `Type x(1);` and `Type x{1};` call a constructor.
+    fn cpp_default_construction(
+        &mut self,
+        declaration: Node<'_>,
+        scope: usize,
+        declarator: Node<'_>,
+    ) {
+        if declaration.kind() != "declaration" {
+            return;
+        }
+        let mut cursor = declaration.walk();
+        if declaration
+            .children(&mut cursor)
+            .any(|c| c.kind() == "storage_class_specifier" && self.text(c) == "extern")
+        {
+            return;
+        }
+        let (name, value) = match declarator.kind() {
+            "identifier" => (declarator, None),
+            "init_declarator" => (
+                match declarator.child_by_field_name("declarator") {
+                    Some(name) => name,
+                    None => return,
+                },
+                declarator.child_by_field_name("value"),
+            ),
+            _ => return,
+        };
+        let arguments = match value {
+            None => Vec::new(),
+            Some(list) if matches!(list.kind(), "argument_list" | "initializer_list") => {
+                named(list)
+            }
+            // A copy or a result; any construction is written in the value.
+            Some(_) => return,
+        };
+        if name.kind() != "identifier" {
+            return;
+        }
+        let Some(kind) = declaration.child_by_field_name("type") else {
+            return;
+        };
+        let written = cpp::segments(kind, self.source).join("::");
+        self.cpp_construct(declarator, scope, &written, arguments);
     }
 
     fn cpp_assignment(&mut self, node: Node<'_>, scope: usize) {
@@ -458,6 +861,9 @@ impl Collector<'_> {
     }
 
     fn cpp_call(&mut self, node: Node<'_>, scope: usize) {
+        if self.cpp.header {
+            return;
+        }
         let Some(callee) = node.child_by_field_name("function") else {
             return;
         };
@@ -477,65 +883,97 @@ impl Collector<'_> {
         let arguments = node
             .child_by_field_name("arguments")
             .map_or_else(Vec::new, named);
+        // `make_unique<Type>(...)` also builds the object.
+        if let Some(made) = template_argument(callee, self.source, &MAKERS)
+            && let Some(list) = node.child_by_field_name("arguments")
+        {
+            let made = cpp::segments(made, self.source).join("::");
+            self.cpp_construct(list, scope, &made, arguments.clone());
+        }
         let target = match callee.kind() {
             "identifier" => Some(Target::Name(self.text(callee))),
             "template_function" => callee
                 .child_by_field_name("name")
                 .map(|name| Target::Name(self.text(name))),
             "qualified_identifier" => Some(Target::Qualified(cpp::segments(callee, self.source))),
-            "field_expression" => {
-                let object = callee.child_by_field_name("argument");
-                let field = callee.child_by_field_name("field");
-                let arrow = callee
-                    .child_by_field_name("operator")
-                    .is_some_and(|op| op.kind() == "->");
-                object.zip(field).and_then(|(object, field)| {
-                    let property = cpp::segments(field, self.source).join("::");
-                    match object.kind() {
-                        "identifier" => Some(Target::Member {
-                            object: self.text(object),
-                            property,
-                            arrow,
-                        }),
-                        "this" => Some(Target::This(property)),
-                        _ => None,
-                    }
-                })
-            }
+            "field_expression" => self.cpp_chain(callee),
             _ => None,
         };
-        let callee_of = match target {
-            Some(target) => Callee::Cpp(CppCall {
-                target,
-                arguments: arguments.len(),
-                // `::f` names the global one.
-                context: if self.text(callee).starts_with("::") {
-                    String::new()
-                } else {
-                    self.cpp_prefix().to_owned()
-                },
-                class: self.cpp.frames.last().and_then(|f| f.class.clone()),
-            }),
-            None => Callee::Dynamic,
+        // `::f` names the global one.
+        let context = if self.text(callee).starts_with("::") {
+            String::new()
+        } else {
+            self.cpp_prefix().to_owned()
         };
         let immediate = (callee.kind() == "lambda_expression").then(|| callee.id());
-        let call = PendingCall {
-            scope,
-            position: node.start_byte(),
-            callee: callee_of,
-            location: SourceLocation::of(node),
-        };
         self.call_nodes.insert(node.id(), self.calls.len());
-        self.calls.push((call, immediate));
-        for argument in arguments {
-            let sources = self.sources(argument, scope);
-            if !sources.is_empty() {
-                self.sinks.push(Sink {
-                    sources,
-                    consumer: Some(node.id()),
-                });
+        let target = target.map(|target| (target, arguments.len()));
+        self.push_cpp_call(node, scope, target, context, immediate);
+        self.cpp_arguments(node, scope, &arguments);
+    }
+
+    /// Splits `a.b()->c` into where it starts and what it goes through.
+    fn cpp_chain(&self, callee: Node<'_>) -> Option<Target> {
+        let arrow = |node: Node<'_>| {
+            node.child_by_field_name("operator")
+                .is_some_and(|op| op.kind() == "->")
+        };
+        let field = |node: Node<'_>| {
+            node.child_by_field_name("field")
+                .map(|f| cpp::segments(f, self.source).join("::"))
+        };
+        let count = |call: Node<'_>| {
+            call.child_by_field_name("arguments")
+                .map_or(0, |list| named(list).len())
+        };
+        let method = field(callee)?;
+        let method_arrow = arrow(callee);
+        let mut steps: Vec<(Step, bool)> = Vec::new();
+        let mut node = callee.child_by_field_name("argument")?;
+        // `(*p).f()` goes through `p` like `p->f()`.
+        let mut dereferenced = false;
+        let root = loop {
+            match node.kind() {
+                "identifier" => break Root::Variable(self.text(node)),
+                "this" => break Root::This,
+                "parenthesized_expression" => node = node.named_child(0)?,
+                "pointer_expression" => {
+                    dereferenced = true;
+                    node = node.child_by_field_name("argument")?;
+                }
+                "field_expression" => {
+                    steps.push((Step::Field(field(node)?), arrow(node)));
+                    node = node.child_by_field_name("argument")?;
+                }
+                "call_expression" => {
+                    let inner = node.child_by_field_name("function")?;
+                    match inner.kind() {
+                        "identifier" => break Root::Call(self.text(inner), count(node)),
+                        "field_expression" => {
+                            steps.push((Step::Call(field(inner)?, count(node)), arrow(inner)));
+                            node = inner.child_by_field_name("argument")?;
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            }
+        };
+        steps.reverse();
+        let mut target_arrow = method_arrow;
+        if dereferenced {
+            match steps.first_mut() {
+                Some(first) => first.1 = true,
+                None => target_arrow = true,
             }
         }
+        Some(Target::Member {
+            root,
+            steps,
+            method,
+            arrow: target_arrow,
+            label: self.text(callee),
+        })
     }
 
     /// The qualified name that `name` refers to from `context`, if the file
@@ -578,9 +1016,252 @@ impl Collector<'_> {
         }
     }
 
-    /// Whether a member of `class` could be replaced by a derived class.
-    fn cpp_overridable(&self, class: &str, is_virtual: bool) -> bool {
-        is_virtual || self.cpp.classes.get(class).is_none_or(|c| c.has_base)
+    /// Looks for a member in `class` and then in its bases.
+    fn cpp_owner(&self, class: &str, member: &str, field: bool) -> Owner {
+        let mut pending = vec![class.to_owned()];
+        let mut seen = HashSet::new();
+        let mut found = Vec::new();
+        let mut unseen = false;
+        while let Some(class) = pending.pop() {
+            if !seen.insert(class.clone()) {
+                continue;
+            }
+            let Some(data) = self.cpp.classes.get(&class) else {
+                // Only its out-of-line methods are in the file.
+                if !field && self.cpp.functions.contains_key(&join(&class, member)) {
+                    found.push(class);
+                } else {
+                    unseen = true;
+                }
+                continue;
+            };
+            let declares = if field {
+                self.scopes[data.scope].bindings.contains_key(member)
+                    || self
+                        .cpp
+                        .types
+                        .contains_key(&(data.scope, member.to_owned()))
+            } else {
+                self.cpp.functions.contains_key(&join(&class, member))
+            };
+            if declares {
+                found.push(class);
+                continue;
+            }
+            for base in &data.bases {
+                match self.cpp_class(&class, base) {
+                    Some(base) => pending.push(base),
+                    None => unseen = true,
+                }
+            }
+        }
+        match found.len() {
+            1 => Owner::In(found.remove(0)),
+            0 => Owner::Missing { unseen },
+            _ => Owner::Missing { unseen: true },
+        }
+    }
+
+    /// Whether a derived class could replace `method` of `class`: it is virtual
+    /// here or in a base, or something about the class is not known.
+    fn cpp_overridable(&self, class: &str, method: &str) -> bool {
+        let mut pending = vec![class.to_owned()];
+        let mut seen = HashSet::new();
+        while let Some(class) = pending.pop() {
+            if !seen.insert(class.clone()) {
+                continue;
+            }
+            let Some(data) = self.cpp.classes.get(&class) else {
+                return true;
+            };
+            if self
+                .cpp
+                .functions
+                .get(&join(&class, method))
+                .is_some_and(|all| all.iter().any(|s| s.is_virtual))
+            {
+                return true;
+            }
+            for base in &data.bases {
+                match self.cpp_class(&class, base) {
+                    Some(base) => pending.push(base),
+                    None => return true,
+                }
+            }
+        }
+        false
+    }
+
+    fn cpp_field(&self, class: &str, name: &str) -> Option<VarType> {
+        let Owner::In(owner) = self.cpp_owner(class, name, true) else {
+            return None;
+        };
+        let scope = self.cpp.classes.get(&owner)?.scope;
+        self.cpp.types.get(&(scope, name.to_owned())).cloned()
+    }
+
+    /// The written result type of the function `key` called with `arguments`.
+    fn cpp_result(&self, key: &str, arguments: usize) -> Option<VarType> {
+        let mut fitting = self
+            .cpp
+            .functions
+            .get(key)?
+            .iter()
+            .filter(|s| s.required <= arguments && arguments <= s.most);
+        match (fitting.next(), fitting.next()) {
+            (Some(only), None) => only.returns.clone(),
+            _ => None,
+        }
+    }
+
+    /// The type of a variable seen from `scope`. `Err` says whether the name
+    /// is declared at all.
+    fn cpp_variable(&self, scope: usize, class: Option<&str>, name: &str) -> Result<VarType, bool> {
+        let declared = self.lookup(scope, name);
+        let local = declared.is_some_and(|(scope, _)| scope != super::ROOT);
+        // A field of a base class is closer than a global.
+        if !local
+            && let Some(class) = class
+            && let Some(field) = self.cpp_field(class, name)
+        {
+            return Ok(field);
+        }
+        let Some((declared, binding)) = declared else {
+            return Err(false);
+        };
+        if matches!(binding, Binding::Ambiguous) {
+            return Err(true);
+        }
+        self.cpp
+            .types
+            .get(&(declared, name.to_owned()))
+            .cloned()
+            .ok_or(true)
+    }
+
+    fn cpp_method(
+        &self,
+        class: &str,
+        method: &str,
+        arguments: usize,
+        label: String,
+        dynamic: bool,
+    ) -> (CallTarget, Confidence) {
+        let Owner::In(owner) = self.cpp_owner(class, method, false) else {
+            return (CallTarget::Unknown(Some(label)), Confidence::Unresolved);
+        };
+        self.cpp_pick(&join(&owner, method), arguments, label, |is_virtual| {
+            dynamic && (is_virtual || self.cpp_overridable(class, method))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cpp_member(
+        &self,
+        scope: usize,
+        call: &CppCall,
+        root: &Root,
+        steps: &[(Step, bool)],
+        method: &str,
+        arrow: bool,
+        label: &str,
+    ) -> (CallTarget, Confidence) {
+        let unknown = || {
+            (
+                CallTarget::Unknown(Some(label.to_owned())),
+                Confidence::Unresolved,
+            )
+        };
+        let external = || {
+            (
+                CallTarget::External(label.to_owned()),
+                Confidence::Unresolved,
+            )
+        };
+        let class = call.class.as_deref();
+        let start = match root {
+            Root::Variable(name) => match self.cpp_variable(scope, class, name) {
+                Ok(found) => Some(found),
+                Err(false) => return external(),
+                Err(true) => return unknown(),
+            },
+            Root::Call(name, arguments) => {
+                let result = self.cpp_find(&call.context, name).and_then(|key| {
+                    if self.cpp.functions.contains_key(&key) {
+                        self.cpp_result(&key, *arguments)
+                    } else {
+                        // `Type(...).f()`.
+                        Some(VarType {
+                            name: key,
+                            context: String::new(),
+                            indirect: false,
+                            wrapper: false,
+                        })
+                    }
+                });
+                match result {
+                    Some(result) => Some(result),
+                    None => return unknown(),
+                }
+            }
+            Root::This => None,
+        };
+        // The class reached so far, and whether the object may be derived.
+        let mut current = match &start {
+            None => match class {
+                Some(class) => (class.to_owned(), true),
+                None => return unknown(),
+            },
+            Some(_) => (String::new(), false),
+        };
+        let mut pending = start;
+        let accesses = steps.iter().map(|(step, a)| (Some(step), *a));
+        for (step, through_arrow) in accesses.chain([(None, arrow)]) {
+            if let Some(found) = pending.take() {
+                // `p.reset()` is a method of the smart pointer itself.
+                if found.wrapper && !through_arrow {
+                    return external();
+                }
+                // `auto x = make();` names the function, not the type.
+                let found = match self.cpp_class(&found.context, &found.name) {
+                    Some(class) => (class, found.indirect),
+                    None => match self
+                        .cpp_find(&found.context, &found.name)
+                        .and_then(|key| self.cpp_result(&key, 0))
+                        .and_then(|r| Some((self.cpp_class(&r.context, &r.name)?, r.indirect)))
+                    {
+                        Some(found) => found,
+                        // A type from elsewhere, such as the standard library.
+                        None => return external(),
+                    },
+                };
+                current = found;
+            }
+            match step {
+                Some(Step::Field(name)) => match self.cpp_field(&current.0, name) {
+                    Some(field) => pending = Some(field),
+                    None => return unknown(),
+                },
+                Some(Step::Call(name, arguments)) => {
+                    let result = match self.cpp_owner(&current.0, name, false) {
+                        Owner::In(owner) => self.cpp_result(&join(&owner, name), *arguments),
+                        Owner::Missing { .. } => None,
+                    };
+                    match result {
+                        Some(result) => pending = Some(result),
+                        None => return unknown(),
+                    }
+                }
+                None => {}
+            }
+        }
+        self.cpp_method(
+            &current.0,
+            method,
+            call.arguments,
+            label.to_owned(),
+            current.1,
+        )
     }
 
     pub(super) fn resolve_cpp(
@@ -594,6 +1275,13 @@ impl Collector<'_> {
         let arguments = call.arguments;
         match &call.target {
             Target::Name(name) => {
+                // The preprocessor replaces macros before names mean anything.
+                if let Some(found) = self.cpp.macros.get(name) {
+                    return match found {
+                        Some(id) => (CallTarget::Local(*id), Confidence::Resolved),
+                        None => unknown(name.clone()),
+                    };
+                }
                 // Variables and lambdas hide functions.
                 if let Some((declared, binding)) = self.lookup(scope, name) {
                     let written = writes
@@ -610,6 +1298,23 @@ impl Collector<'_> {
                         _ => unknown(name.clone()),
                     };
                 }
+                // Members, inherited ones included, come before outer names.
+                let mut unseen = false;
+                if let Some(class) = &call.class
+                    && !self.cpp.namespaces.contains(class)
+                {
+                    match self.cpp_owner(class, name, false) {
+                        Owner::In(owner) => {
+                            return self.cpp_pick(
+                                &join(&owner, name),
+                                arguments,
+                                name.clone(),
+                                |is_virtual| is_virtual || self.cpp_overridable(class, name),
+                            );
+                        }
+                        Owner::Missing { unseen: u } => unseen = u,
+                    }
+                }
                 let Some(mut key) = self.cpp_find(&call.context, name) else {
                     return external(name.clone());
                 };
@@ -617,71 +1322,36 @@ impl Collector<'_> {
                 if !self.cpp.functions.contains_key(&key) {
                     key = join(&key, name);
                 }
-                let owner = key.rfind("::").map_or("", |i| &key[..i]);
-                let member = self.cpp.classes.contains_key(owner);
-                self.cpp_pick(&key, arguments, name.clone(), |is_virtual| {
-                    match &call.class {
-                        _ if member => {
-                            call.class.as_deref() == Some(owner)
-                                && self.cpp_overridable(owner, is_virtual)
-                        }
-                        // A base class or a header may declare a closer one.
-                        Some(class) if !self.cpp.namespaces.contains(class) => {
-                            self.cpp_overridable(class, false)
-                        }
-                        _ => false,
-                    }
-                })
-            }
-            Target::This(property) => {
-                let label = format!("this->{property}");
-                match &call.class {
-                    Some(class) => {
-                        self.cpp_pick(&join(class, property), arguments, label, |is_virtual| {
-                            self.cpp_overridable(class, is_virtual)
-                        })
-                    }
-                    None => unknown(label),
-                }
+                self.cpp_pick(&key, arguments, name.clone(), |_| unseen)
             }
             Target::Member {
-                object,
-                property,
+                root,
+                steps,
+                method,
                 arrow,
-            } => {
-                let label = format!("{object}{}{property}", if *arrow { "->" } else { "." });
-                let Some((declared, binding)) = self.lookup(scope, object) else {
-                    return external(label);
-                };
-                let kind = self.cpp.types.get(&(declared, object.clone()));
-                let (Some((kind, indirect)), false) = (kind, matches!(binding, Binding::Ambiguous))
-                else {
-                    return unknown(label);
-                };
-                let Some(class) = self
-                    .cpp_find(&call.context, kind)
-                    .filter(|key| self.cpp.classes.contains_key(key))
-                else {
-                    // A type from elsewhere, such as the standard library.
-                    return external(label);
-                };
-                self.cpp_pick(&join(&class, property), arguments, label, |is_virtual| {
-                    *indirect && self.cpp_overridable(&class, is_virtual)
-                })
+                label,
+            } => self.cpp_member(scope, call, root, steps, method, *arrow, label),
+            Target::Construct(class) => {
+                let key = join(class, last_part(class));
+                self.cpp_pick(&key, arguments, class.clone(), |_| false)
             }
             Target::Qualified(parts) => {
                 let path = parts.join("::");
-                match self.cpp_find(&call.context, &path) {
-                    Some(mut key) => {
-                        if !self.cpp.functions.contains_key(&key)
-                            && let Some(last) = parts.last()
-                        {
-                            key = join(&key, last);
-                        }
-                        self.cpp_pick(&key, arguments, path, |_| false)
+                if let Some(mut key) = self.cpp_find(&call.context, &path) {
+                    if !self.cpp.functions.contains_key(&key)
+                        && let Some(last) = parts.last()
+                    {
+                        key = join(&key, last);
                     }
-                    None => external(path),
+                    return self.cpp_pick(&key, arguments, path, |_| false);
                 }
+                // `Derived::f` or `Base::f` for an inherited member.
+                if let Some((method, class)) = parts.split_last()
+                    && let Some(class) = self.cpp_class(&call.context, &class.join("::"))
+                {
+                    return self.cpp_method(&class, method, arguments, path, false);
+                }
+                external(path)
             }
         }
     }

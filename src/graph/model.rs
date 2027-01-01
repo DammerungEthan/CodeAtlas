@@ -13,6 +13,8 @@ pub type CodeGraph = DiGraph<Node, Edge>;
 pub enum NodeCategory {
     Function,
     Method,
+    /// A function-like macro, replaced before compilation.
+    Macro,
     /// Top-level code of the file.
     EntryPoint,
     /// A callee that could not be tied to a function in the file.
@@ -24,6 +26,7 @@ impl fmt::Display for NodeCategory {
         f.write_str(match self {
             Self::Function => "function",
             Self::Method => "method",
+            Self::Macro => "macro",
             Self::EntryPoint => "entry point",
             Self::External => "external",
         })

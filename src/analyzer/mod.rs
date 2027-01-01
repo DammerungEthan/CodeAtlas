@@ -8,5 +8,8 @@ mod parser;
 mod python;
 mod source_location;
 
-pub use parser::{Analysis, AnalyzeError, Language, SyntaxIssue, analyze, analyze_with_language};
+pub use parser::{
+    Analysis, AnalyzeError, Language, SyntaxIssue, analyze, analyze_with_headers,
+    analyze_with_language,
+};
 pub use source_location::SourceLocation;

@@ -1,6 +1,6 @@
 //! Tree-sitter integration and syntax error reporting.
 
-use std::fmt;
+use std::{borrow::Cow, collections::HashSet, fmt};
 
 use tree_sitter::{Node, Parser};
 
@@ -80,6 +80,18 @@ pub fn analyze(source: &str) -> Result<Analysis, AnalyzeError> {
 
 /// Analyze source using the selected grammar without executing it.
 pub fn analyze_with_language(source: &str, language: Language) -> Result<Analysis, AnalyzeError> {
+    analyze_with_headers(source, language, &[])
+}
+
+/// Like `analyze_with_language`, knowing what the C++ headers included by the
+/// file declare. Only the file itself is shown; headers add no functions.
+pub fn analyze_with_headers(
+    source: &str,
+    language: Language,
+    headers: &[String],
+) -> Result<Analysis, AnalyzeError> {
+    let (source, headers) = prepare(source, language, headers);
+    let source = source.as_ref();
     let mut parser = Parser::new();
     parser
         .set_language(&language.grammar())
@@ -89,6 +101,13 @@ pub fn analyze_with_language(source: &str, language: Language) -> Result<Analysi
 
     let mut analysis = Analysis::default();
     let mut collector = calls::Collector::new(source, language);
+    // Kept until the end: names found in them refer to their text.
+    for header in &headers {
+        let tree = parser.parse(header, None).ok_or(AnalyzeError::NoTree)?;
+        collector.set_source(header, true);
+        declarations(&mut collector, tree.root_node());
+    }
+    collector.set_source(source, false);
     // Iterative pre-order walk: deeply nested input must not overflow the stack.
     let mut cursor = root.walk();
     // Depth of the outermost ERROR node we are currently inside, if any.
@@ -137,6 +156,59 @@ pub fn analyze_with_language(source: &str, language: Language) -> Result<Analysi
                 (analysis.calls, analysis.flows) =
                     collector.finish(has_errors, &mut analysis.functions);
                 return Ok(analysis);
+            }
+            depth -= 1;
+        }
+    }
+}
+
+/// Removes annotation macros from C++ sources.
+fn prepare<'a>(
+    source: &'a str,
+    language: Language,
+    headers: &[String],
+) -> (Cow<'a, str>, Vec<String>) {
+    if language != Language::Cpp {
+        return (Cow::Borrowed(source), Vec::new());
+    }
+    let names: HashSet<&str> = headers
+        .iter()
+        .map(String::as_str)
+        .chain([source])
+        .flat_map(cpp::annotations)
+        .collect();
+    if names.is_empty() {
+        return (Cow::Borrowed(source), headers.to_vec());
+    }
+    (
+        Cow::Owned(cpp::blank(source, &names)),
+        headers.iter().map(|h| cpp::blank(h, &names)).collect(),
+    )
+}
+
+/// Records what a header declares, without looking into function bodies.
+fn declarations<'s>(collector: &mut calls::Collector<'s>, root: Node<'_>) {
+    let mut cursor = root.walk();
+    let mut depth = 0usize;
+    loop {
+        let node = cursor.node();
+        let function = (node.kind() == "function_definition").then_some(usize::MAX);
+        collector.enter(node, depth, function);
+        let body = matches!(
+            node.kind(),
+            "compound_statement" | "field_initializer_list" | "lambda_expression"
+        );
+        if !body && cursor.goto_first_child() {
+            depth += 1;
+            continue;
+        }
+        loop {
+            collector.leave(depth);
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return;
             }
             depth -= 1;
         }

@@ -147,7 +147,7 @@ pub(super) fn relations(
             (location.start_line, location.start_column)
         });
 
-        ui.colored_label(edge_color(kind), title);
+        ui.colored_label(edge_color(kind, ui.visuals().dark_mode), title);
         if edges.is_empty() {
             ui.weak("none");
         }

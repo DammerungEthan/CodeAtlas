@@ -17,7 +17,20 @@ pub fn scaled(job: &LayoutJob, zoom: f32) -> LayoutJob {
     job
 }
 
+/// Behind the marked lines.
+pub fn highlight_color(visuals: &egui::Visuals) -> Color32 {
+    if visuals.dark_mode {
+        Color32::from_rgb(52, 62, 90)
+    } else {
+        Color32::from_rgb(205, 220, 250)
+    }
+}
+
 pub struct SourceView {
+    /// Kept to highlight again when the theme changes.
+    source: String,
+    language: Language,
+    light: bool,
     lines: Vec<LayoutJob>,
     /// Inclusive, 1-based range drawn highlighted.
     highlighted: Option<(usize, usize)>,
@@ -27,9 +40,20 @@ pub struct SourceView {
 impl SourceView {
     pub fn new(source: &str, language: Language) -> Self {
         Self {
-            lines: syntax::highlight(source, language),
+            source: source.to_owned(),
+            language,
+            light: false,
+            lines: syntax::highlight(source, language, false),
             highlighted: None,
             jump_to: None,
+        }
+    }
+
+    /// Colors the code for a light or dark background.
+    pub fn set_light(&mut self, light: bool) {
+        if light != self.light {
+            self.light = light;
+            self.lines = syntax::highlight(&self.source, self.language, light);
         }
     }
 
@@ -91,7 +115,7 @@ impl SourceView {
                     rect.max.x = ui.clip_rect().max.x;
                     ui.painter().set(
                         background,
-                        egui::Shape::rect_filled(rect, 0.0, Color32::from_rgb(52, 62, 90)),
+                        egui::Shape::rect_filled(rect, 0.0, highlight_color(ui.visuals())),
                     );
                 }
             }

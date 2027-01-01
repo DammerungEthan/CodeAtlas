@@ -95,6 +95,8 @@ pub(super) struct Collector<'s> {
     /// Parent label information for the iterative Python walk.
     python_parents: Vec<(usize, Option<usize>, bool)>,
     cpp: cpp::Symbols,
+    /// Macro nodes of the file and the ids of their functions.
+    macro_ids: HashMap<usize, usize>,
     /// Open scopes as `(syntax depth, scope index)`.
     open: Vec<(usize, usize)>,
     /// `(scope, name, assigned function)` for every reassignment.
@@ -135,6 +137,7 @@ impl<'s> Collector<'s> {
             python_wildcards: HashMap::new(),
             python_parents: Vec::new(),
             cpp: cpp::Symbols::default(),
+            macro_ids: HashMap::new(),
             open: Vec::new(),
             assignments: Vec::new(),
             members: HashMap::new(),
@@ -147,6 +150,14 @@ impl<'s> Collector<'s> {
             written_nodes: HashSet::new(),
             reads: Vec::new(),
         }
+    }
+
+    /// Reads the declarations of another source before, or after, the shown one.
+    pub(super) fn set_source(&mut self, source: &'s str, header: bool) {
+        self.source = source;
+        self.cpp.header = header;
+        // Node identifiers are only unique within one tree.
+        self.written_nodes.clear();
     }
 
     fn current(&self) -> usize {
@@ -163,6 +174,13 @@ impl<'s> Collector<'s> {
             return;
         }
         if self.language == Language::Cpp {
+            if let Some(id) = function
+                && node.kind() == "preproc_function_def"
+            {
+                self.macro_ids.insert(node.id(), id);
+                self.enter_cpp(node, depth, None);
+                return;
+            }
             self.enter_cpp(node, depth, function);
             return;
         }

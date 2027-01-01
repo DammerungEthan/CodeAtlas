@@ -176,6 +176,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `releases/v0.1.1.md` | Release notes for 0.1.1 |
 | `releases/v0.2.0.md` | Release notes for 0.2.0 |
 | `releases/v0.2.1.md` | Release notes for 0.2.1 |
+| `releases/v0.2.2.md` | Release notes for 0.2.2 |
 
 ## Technologies
 

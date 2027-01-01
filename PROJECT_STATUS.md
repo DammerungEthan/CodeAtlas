@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.2.1.
+**Current phase:** Phase 7 (Release) complete. Version 0.2.2.
 
 ## Completed
 - File loading with native dialog and error messages.
@@ -34,7 +34,7 @@ See the README. Additional implementation limits:
 
 ## Verification (2027-01-01, Rust 1.101.0)
 - Linux (local): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`.
-- Manual (Linux, virtual display): 2D, 3D, function gallery and pages with `examples/library.js`; search, reload notice and F5; `tests/fixtures/example.py` in 2D, 3D and the gallery.
+- Manual (Linux, virtual display): 2D, 3D, function gallery and pages with `examples/library.js`; search, reload notice and F5; `tests/fixtures/example.py` in 2D, 3D and the gallery; 3D zoom with the buttons and the wheel.
 
 ## Next task
 Try the 3D and function views on real files and record what is hard to read.

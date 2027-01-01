@@ -176,6 +176,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `releases/v0.1.1.md` | Notas de la versión 0.1.1 |
 | `releases/v0.2.0.md` | Notas de la versión 0.2.0 |
 | `releases/v0.2.1.md` | Notas de la versión 0.2.1 |
+| `releases/v0.2.2.md` | Notas de la versión 0.2.2 |
 
 ## Tecnologías
 

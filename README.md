@@ -85,7 +85,7 @@ Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XD
    Files with other extensions or no extension use the JavaScript parser.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
 3. Click a node to inspect it; double click it to open its page.
-4. Switch between **2D graph**, **3D graph** and **Functions** in the top bar. In 3D, dragging rotates, right or Shift dragging moves, and **Angle**, **Front** and **Above** set the view.
+4. Switch between **2D graph**, **3D graph** and **Functions** in the top bar. In 3D, dragging rotates, right or Shift dragging moves, and **Angle**, **Front** and **Above** set the view. Names show once you are close enough to read them.
 
 ## Build from source
 

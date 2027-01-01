@@ -29,6 +29,10 @@ const NODE_DEPTH: f32 = 60.0;
 const LABEL_SIZE: f32 = 16.0;
 /// Labels are rasterized larger than shown, so slanted letters stay smooth.
 const OVERSAMPLE: f32 = 1.5;
+/// Close up, letters are enlarged from this size so the font atlas stays small.
+const MAX_FONT_SIZE: f32 = 48.0;
+/// Smaller than this on screen, a name is not drawn.
+const MIN_FONT_SIZE: f32 = 5.0;
 
 fn half_size() -> Vec3 {
     Vec3::new(NODE_SIZE.x / 2.0, NODE_SIZE.y / 2.0, NODE_DEPTH / 2.0)
@@ -37,8 +41,6 @@ fn half_size() -> Vec3 {
 /// A node block as seen this frame.
 struct Block {
     center: Vec3,
-    /// Enlargement that keeps distant blocks legible.
-    grow: f32,
     /// The faces turned to the viewer and their outlines on screen.
     faces: Vec<(Face, [Pos2; 4])>,
     bounds: Rect,
@@ -95,10 +97,9 @@ impl GraphView {
     fn node_block(&self, rect: Rect, node: NodeIndex) -> Option<Block> {
         let center = self.positions3[node.index()];
         let (_, depth, scale) = self.project(rect, center)?;
-        // Distant nodes stay legible and close ones do not cover the view.
-        let shown = scale.clamp(0.65, 1.8);
-        let grow = shown / scale;
-        let half = half_size() * grow;
+        // Blocks have a fixed size in the scene: a size kept on screen would
+        // make them pile up when zooming out.
+        let half = half_size();
         let eye = self.camera.eye();
         let mut faces = Vec::with_capacity(3);
         let mut bounds = Rect::NOTHING;
@@ -118,11 +119,10 @@ impl GraphView {
         }
         Some(Block {
             center,
-            grow,
             faces,
             bounds,
             depth,
-            scale: shown,
+            scale,
         })
     }
 
@@ -366,8 +366,9 @@ impl GraphView {
             .node_indices()
             .map(|n| {
                 let block = blocks[n.index()].as_ref()?;
-                let size = (LABEL_SIZE * block.scale * OVERSAMPLE).round();
-                (size >= 10.0 && block.bounds.intersects(rect)).then(|| {
+                let shown = LABEL_SIZE * block.scale;
+                let size = (shown * OVERSAMPLE).round().min(MAX_FONT_SIZE);
+                (shown >= MIN_FONT_SIZE && block.bounds.intersects(rect)).then(|| {
                     painter.layout_no_wrap(
                         label(&graph[n].name),
                         FontId::monospace(size),
@@ -423,7 +424,12 @@ impl GraphView {
                         strength = if touches { 1.0 } else { 0.1 };
                     }
                     let color = edge_color(link.kind).gamma_multiply(strength * 0.85);
-                    let stroke = Stroke::new(if touches { 2.6 } else { 1.4 }, color);
+                    // Lines and arrows shrink with distance, like what they join.
+                    let near_end = blocks[link.to.index()]
+                        .as_ref()
+                        .map_or(1.0, |b| b.scale.clamp(0.3, 1.0));
+                    let width = if touches { 2.6 } else { 1.4 };
+                    let stroke = Stroke::new(width * near_end.max(0.6), color);
                     // Arrowhead halfway, where no node can hide it.
                     let middle = (points.len() * 11 / 20).max(1);
                     let tip = points[middle];
@@ -443,7 +449,7 @@ impl GraphView {
                         painter.extend(Shape::dashed_line(&points, stroke, dash, dash * 0.7));
                     }
                     if long && (touches || !crowded) && direction != Vec2::ZERO {
-                        let size = 9.0;
+                        let size = 9.0 * near_end;
                         let back = tip - direction * size;
                         let side = direction.rot90() * size * 0.5;
                         painter.add(Shape::convex_polygon(
@@ -519,12 +525,15 @@ impl GraphView {
         color: Color32,
         atlas: [usize; 2],
     ) {
+        // World units per point of the laid out text.
+        let font_size = galley.job.sections[0].format.font_id.size;
+        let unit = (LABEL_SIZE / font_size).min((NODE_SIZE.x - 14.0) / galley.size().x);
         let readable = block.faces.iter().find(|(face, quad)| {
             matches!(face.side, Side::Front | Side::Back)
-                && quad[0].distance(quad[1]) > galley.size().x / OVERSAMPLE * 0.55
+                && quad[0].distance(quad[1]) > galley.size().x * unit * block.scale * 0.55
         });
         let Some((face, _)) = readable else {
-            let size = (LABEL_SIZE * block.scale).round();
+            let size = (LABEL_SIZE * block.scale).round().min(MAX_FONT_SIZE);
             painter.text(
                 block.bounds.center(),
                 Align2::CENTER_CENTER,
@@ -534,16 +543,12 @@ impl GraphView {
             );
             return;
         };
-        // World units per point of the laid out text.
-        let unit = (LABEL_SIZE / galley.job.sections[0].format.font_id.size)
-            .min((NODE_SIZE.x - 14.0) / galley.size().x)
-            * block.grow;
         let (right, z) = if face.side == Side::Front {
             (1.0, -NODE_DEPTH / 2.0)
         } else {
             (-1.0, NODE_DEPTH / 2.0)
         };
-        let origin = block.center + Vec3::new(0.0, 0.0, z * block.grow);
+        let origin = block.center + Vec3::new(0.0, 0.0, z);
         let middle = galley.rect.center();
         let mut mesh = Mesh::default();
         for row in &galley.rows {
@@ -564,5 +569,38 @@ impl GraphView {
                 .extend(row.visuals.mesh.indices.iter().map(|i| first + i));
         }
         painter.add(Shape::mesh(mesh));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{analyzer::analyze, graph::build};
+
+    /// Zooming has to scale blocks and the gaps between them alike, or they pile
+    /// up when zooming out and leave holes when zooming in.
+    #[test]
+    fn blocks_keep_their_proportion_to_the_graph_at_every_zoom() {
+        let source: String = (0..12).map(|i| format!("function f{i}() {{}}\n")).collect();
+        let graph = build(&analyze(&source).unwrap());
+        let mut view = GraphView::new(&graph);
+        view.camera.yaw = 0.0;
+        view.camera.pitch = 0.0;
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 500.0));
+        // Width of a block compared with the distance between two of them.
+        let proportion = |view: &GraphView| {
+            let a = view.node_block(rect, NodeIndex::new(0)).expect("seen");
+            let b = view.node_block(rect, NodeIndex::new(1)).expect("seen");
+            a.bounds.width() / a.bounds.center().distance(b.bounds.center())
+        };
+        let mut found = Vec::new();
+        for distance in [700.0, 1500.0, 6000.0, 20_000.0] {
+            view.camera.distance = distance;
+            found.push(proportion(&view));
+        }
+        let (low, high) = found
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, h), &p| (l.min(p), h.max(p)));
+        assert!(high / low < 1.1, "{found:?}");
     }
 }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working on CodeAtlas, a native Rust desktop app (egui/eframe) that statically analyzes one JavaScript or Python file and shows it as an interactive graph.
+Guidance for coding agents working on CodeAtlas, a native Rust desktop app (egui/eframe) that statically analyzes one JavaScript or Python file and shows it as an interactive 2D or 3D graph and as one page per function.
 
 Read `PROJECT_STATUS.md` first, then only the files your task needs. `docs/OVERVIEW.md` says what each file does; `CLAUDE.md` is the full specification.
 

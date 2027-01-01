@@ -109,6 +109,9 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `builder.rs` | Construye el grafo a partir del análisis |
 | `layout.rs` | Coloca los nodos en columnas, de quien llama a quien es llamado |
 | `renderer.rs` | Dibuja el grafo y gestiona zoom, arrastre y selección |
+| `renderer/space.rs` | Dibuja el grafo en perspectiva |
+| `space.rs` | Disposición 3D y cámara |
+| `neighborhood.rs` | Vecinos directos de un nodo |
 
 ### `src/services/`: acceso al sistema
 
@@ -134,6 +137,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `sidebar.rs` | Panel izquierdo con el código |
 | `graph_panel.rs` | Panel central: grafo y avisos de sintaxis |
 | `inspector.rs` | Panel inferior con los detalles del nodo seleccionado |
+| `function_view.rs` | Lista, galería y página de cada función |
 | `theme.rs` | Tema oscuro |
 
 ### `tests/`: pruebas
@@ -164,10 +168,12 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | Archivo | Función |
 | --- | --- |
 | `OVERVIEW.es.md` | Este documento |
+| `VISUALIZATION.md`, `VISUALIZATION.es.md` | Análisis y diseño de las vistas |
 | `OVERVIEW.md` | El mismo, en inglés |
 | `images/*.png` | Capturas usadas en el README |
 | `releases/v0.1.0.md` | Notas de la versión 0.1.0 |
 | `releases/v0.1.1.md` | Notas de la versión 0.1.1 |
+| `releases/v0.2.0.md` | Notas de la versión 0.2.0 |
 
 ## Tecnologías
 

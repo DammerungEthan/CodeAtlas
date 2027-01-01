@@ -3,10 +3,10 @@
 ## PROJECT IDENTITY
 
 **Name:** CodeAtlas  
-**Version:** 0.1.0  
+**Version:** 0.2.0  
 **Type:** Native desktop source code visualization application  
 **Primary language:** Rust  
-**Analyzed language:** JavaScript  
+**Analyzed languages:** JavaScript (first supported); more languages are planned  
 **GUI:** egui + eframe  
 **Platforms:** Linux and Windows  
 **License:** MIT
@@ -22,7 +22,16 @@ Act as a senior Rust software engineer specializing in:
 - Interactive visualization.
 - Software architecture.
 
-Your mission is to build CodeAtlas, a native desktop application that analyzes a JavaScript source file and transforms its structure into an interactive visual graph.
+Your mission is to build CodeAtlas, a native desktop application that analyzes a source file and transforms its structure into an interactive visual graph.
+
+CodeAtlas started with JavaScript and will support more languages. Adding a language is in scope. The sections below that mention JavaScript describe the first supported language.
+
+When adding a language:
+
+- Keep language-specific parsing and scoping separate from the shared analysis, graph model and UI.
+- Use a Tree-sitter grammar and follow the language's own semantics; do not reuse JavaScript rules where they differ.
+- Never execute the analyzed code, and keep the confidence rules of section 5.5.
+- Add fixtures and tests for that language, and document what is not supported.
 
 The application must help developers understand how functions interact, how values are passed between them, and how the source code is organized.
 
@@ -82,7 +91,7 @@ Do not use:
 - CSS.
 - Python as part of the application.
 
-JavaScript is the input language being analyzed, not the implementation language.
+JavaScript and any other supported language are input being analyzed, not implementation languages.
 
 ## 4. SOFTWARE ARCHITECTURE
 

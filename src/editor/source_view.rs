@@ -34,6 +34,22 @@ impl SourceView {
         self.highlighted = None;
     }
 
+    /// Highlighted layout of an inclusive, 1-based range of lines.
+    pub fn lines(&self, first: usize, last: usize) -> &[LayoutJob] {
+        let end = last.min(self.lines.len());
+        let start = first.saturating_sub(1).min(end);
+        &self.lines[start..end]
+    }
+
+    pub fn highlighted(&self) -> Option<(usize, usize)> {
+        self.highlighted
+    }
+
+    /// The pending scroll target, for another view of the same source.
+    pub fn take_jump(&mut self) -> Option<usize> {
+        self.jump_to.take()
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui) {
         if self.lines.is_empty() {
             ui.weak("The file is empty.");

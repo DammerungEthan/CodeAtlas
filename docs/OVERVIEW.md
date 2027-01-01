@@ -109,6 +109,9 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `builder.rs` | Builds the graph from the analysis |
 | `layout.rs` | Places nodes in columns, from callers to callees |
 | `renderer.rs` | Draws the graph; handles zoom, dragging and selection |
+| `renderer/space.rs` | Draws the graph in perspective |
+| `space.rs` | 3D layout and camera |
+| `neighborhood.rs` | Direct neighbors of a node |
 
 ### `src/services/`: system access
 
@@ -134,6 +137,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `sidebar.rs` | Left panel with the source |
 | `graph_panel.rs` | Central panel: graph and syntax warnings |
 | `inspector.rs` | Bottom panel with details of the selected node |
+| `function_view.rs` | List, gallery and page of each function |
 | `theme.rs` | Dark theme |
 
 ### `tests/`
@@ -165,9 +169,11 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | --- | --- |
 | `OVERVIEW.md` | This document |
 | `OVERVIEW.es.md` | The same, in Spanish |
+| `VISUALIZATION.md`, `VISUALIZATION.es.md` | Analysis and design of the views |
 | `images/*.png` | Screenshots used in the README |
 | `releases/v0.1.0.md` | Release notes for 0.1.0 |
 | `releases/v0.1.1.md` | Release notes for 0.1.1 |
+| `releases/v0.2.0.md` | Release notes for 0.2.0 |
 
 ## Technologies
 

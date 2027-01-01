@@ -1,5 +1,6 @@
 //! User interface panels and styling.
 
+pub mod function_view;
 pub mod graph_panel;
 pub mod inspector;
 pub mod sidebar;

@@ -12,7 +12,7 @@ pub fn show(ui: &mut egui::Ui, document: Option<&Document>) -> Option<Action> {
     let selected = document.and_then(|d| d.view.selected.map(|node| (d, node)));
     let Some((document, node)) = selected else {
         ui.heading("Inspector");
-        ui.weak("Select a node in the graph to see its details.");
+        ui.weak("Select a node to see its details. Double click it to open its page.");
         ui.take_available_space();
         return None;
     };
@@ -63,7 +63,12 @@ pub fn show(ui: &mut egui::Ui, document: Option<&Document>) -> Option<Action> {
 }
 
 /// Parameters and returned expressions.
-fn signature(ui: &mut egui::Ui, document: &Document, node: NodeIndex, action: &mut Option<Action>) {
+pub(super) fn signature(
+    ui: &mut egui::Ui,
+    document: &Document,
+    node: NodeIndex,
+    action: &mut Option<Action>,
+) {
     // Function nodes share their index with the analysis.
     let Some(function) = document.analysis.functions.get(node.index()) else {
         return;
@@ -100,7 +105,7 @@ fn signature(ui: &mut egui::Ui, document: &Document, node: NodeIndex, action: &m
 }
 
 /// Edges entering or leaving the node, grouped by kind.
-fn relations(
+pub(super) fn relations(
     ui: &mut egui::Ui,
     document: &Document,
     node: NodeIndex,

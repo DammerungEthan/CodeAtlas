@@ -6,7 +6,7 @@
 
 **See how a JavaScript or Python file fits together.**
 
-A native desktop app, written in Rust, that turns source code into an interactive map of functions, calls and data flow.
+A native desktop app, written in Rust, that turns source code into an interactive 2D or 3D map of functions, calls and data flow.
 
 [![Release](https://img.shields.io/github/v/release/DammerungEthan/CodeAtlas)](https://github.com/DammerungEthan/CodeAtlas/releases/latest)
 [![CI](https://github.com/DammerungEthan/CodeAtlas/actions/workflows/ci.yml/badge.svg)](https://github.com/DammerungEthan/CodeAtlas/actions/workflows/ci.yml)
@@ -31,15 +31,25 @@ The analysis is **purely static**. Your code is never executed and never leaves 
 
 ### The whole file at a glance
 
-Functions, methods, top-level code and external calls, laid out from callers to callees. **Blue** lines are calls, **orange** lines are data and **green** lines are returned values.
+Functions, methods, top-level code and external calls, laid out from callers to callees. **Blue** lines are calls, **orange** lines are data and **green** lines are returned values. Turn off any kind of relationship or hide external calls to read the structure on its own.
 
-![Graph of a small lending library with calls, data flow and returns](docs/images/graph.png)
+### In three dimensions
 
-### Only what you need
+Switch to **3D graph** to rotate around the same graph: call depth runs along one axis and the functions of each depth spread out around it.
 
-Turn off any kind of relationship or hide external calls to read the structure on its own.
+![The graph in perspective with one method and its neighbors highlighted](docs/images/graph3d.png)
 
-![The same file showing only calls between its own functions](docs/images/calls.png)
+### One function at a time
+
+**Functions** shows every function as a card, with a search box.
+
+![A gallery of function cards with their signatures and call counts](docs/images/functions.png)
+
+Open one to see what reaches it, where its results go, its parameters and returns, and only its own source.
+
+![The page of one function: a diagram of its neighbors and tables of its relationships](docs/images/function.png)
+
+[How the views were designed](docs/VISUALIZATION.md) ([en español](docs/VISUALIZATION.es.md)).
 
 ### And also
 
@@ -71,7 +81,8 @@ Linux needs a desktop session with OpenGL or Vulkan; the file dialog uses the XD
 1. Click **Open file…** and choose a `.js`, `.mjs`, `.cjs` or `.py` file. [`examples/library.js`](examples/library.js) is the one in the screenshots.
    Files with other extensions or no extension use the JavaScript parser.
 2. Drag the background to pan, scroll to zoom, drag a node to move it.
-3. Click a node to inspect it.
+3. Click a node to inspect it; double click it to open its page.
+4. Switch between **2D graph**, **3D graph** and **Functions** in the top bar. In 3D, dragging rotates and right or Shift dragging moves.
 
 ## Build from source
 
@@ -107,7 +118,8 @@ Every relationship carries a confidence level:
 - Data flow does not follow transformed values (`a() + 1`, `x.items`), object or array contents, or undeclared globals, and ignores loop order.
 - With any syntax error in the file, nothing is reported as a resolved call.
 - Analysis runs on the interface thread, so very large files stall the window.
-- Large graphs get dense; the layout does not minimize edge crossings.
+- Large graphs get dense; the layouts do not minimize edge crossings.
+- The 3D view is drawn on the processor and is not fluid with thousands of functions.
 
 ## Architecture
 
@@ -118,7 +130,7 @@ src/
   graph/      petgraph model, construction, layout and egui renderer
   services/   File loading
   editor/     Highlighted source view
-  ui/         Toolbar, panels and inspector
+  ui/         Toolbar, panels, inspector and function views
   app.rs      Application state and navigation
 ```
 

@@ -8,7 +8,11 @@ use eframe::egui::{
 };
 use petgraph::{graph::NodeIndex, visit::EdgeRef};
 
-use super::{CodeGraph, EdgeKind, NodeCategory, layout::layout};
+use super::{
+    CodeGraph, EdgeKind, NodeCategory,
+    layout::layout,
+    space::{Camera, Vec3, layout3d},
+};
 use crate::models::Confidence;
 
 const NODE_SIZE: Vec2 = vec2(190.0, 40.0);
@@ -17,6 +21,16 @@ const MAX_LABEL: usize = 24;
 
 const INCOMING: Color32 = Color32::from_rgb(200, 130, 255);
 const OUTGOING: Color32 = Color32::from_rgb(80, 220, 220);
+
+mod space;
+
+/// What the user did to the graph during a frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GraphResponse {
+    pub selection_changed: bool,
+    /// A node was double clicked.
+    pub open: Option<NodeIndex>,
+}
 
 pub fn edge_color(kind: EdgeKind) -> Color32 {
     match kind {
@@ -73,6 +87,11 @@ pub struct GraphView {
     zoom: f32,
     fit_requested: bool,
     dragged: Option<NodeIndex>,
+    positions3: Vec<Vec3>,
+    camera: Camera,
+    fit3_requested: bool,
+    /// Draw the graph in perspective.
+    pub three_d: bool,
     pub selected: Option<NodeIndex>,
     pub filters: Filters,
 }
@@ -101,6 +120,10 @@ impl GraphView {
             zoom: 1.0,
             fit_requested: true,
             dragged: None,
+            positions3: layout3d(graph),
+            camera: Camera::default(),
+            fit3_requested: true,
+            three_d: false,
             selected: None,
             filters: Filters::default(),
         }
@@ -108,11 +131,21 @@ impl GraphView {
 
     /// Zooms so that every visible node is on screen, on the next frame.
     pub fn fit(&mut self) {
-        self.fit_requested = true;
+        if self.three_d {
+            self.fit3_requested = true;
+        } else {
+            self.fit_requested = true;
+        }
     }
 
     /// Restores the initial layout, centered at 100 % zoom.
     pub fn reset(&mut self, graph: &CodeGraph) {
+        if self.three_d {
+            self.positions3 = layout3d(graph);
+            self.camera = Camera::default();
+            self.fit3_requested = true;
+            return;
+        }
         self.positions = initial_positions(graph);
         self.zoom = 1.0;
         self.pan =
@@ -124,12 +157,20 @@ impl GraphView {
         self.filters.external || graph[node].category != NodeCategory::External
     }
 
-    /// Draws the graph. Returns `true` when a click changed the selection.
-    pub fn show(&mut self, ui: &mut egui::Ui, graph: &CodeGraph) -> bool {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+    /// Draws the graph in the current mode.
+    pub fn show(&mut self, ui: &mut egui::Ui, graph: &CodeGraph) -> GraphResponse {
         if self.selected.is_some_and(|n| !self.visible(graph, n)) {
             self.selected = None;
         }
+        if self.three_d {
+            self.show_space(ui, graph)
+        } else {
+            self.show_flat(ui, graph)
+        }
+    }
+
+    fn show_flat(&mut self, ui: &mut egui::Ui, graph: &CodeGraph) -> GraphResponse {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         if self.fit_requested {
             let visible = graph
                 .node_indices()
@@ -140,13 +181,35 @@ impl GraphView {
             }
             self.fit_requested = false;
         }
-        let changed = self.interact(ui, graph, rect, &response);
+        let mut result = GraphResponse {
+            selection_changed: self.interact(ui, graph, rect, &response),
+            open: None,
+        };
+        if response.double_clicked() {
+            result.open = response
+                .interact_pointer_pos()
+                .and_then(|p| self.hit(graph, rect, p));
+        }
         self.paint(ui, graph, rect);
 
         if let Some(node) = response.hover_pos().and_then(|p| self.hit(graph, rect, p)) {
             response.on_hover_text_at_pointer(&graph[node].name);
         }
-        changed
+        result
+    }
+
+    /// Where a node is drawn, once a frame has been shown.
+    #[cfg(test)]
+    fn screen_position(&self, node: NodeIndex) -> Option<Pos2> {
+        // Matches the area of a central panel in the headless test screen.
+        let rect = Rect::from_min_max(pos2(8.0, 8.0), pos2(992.0, 692.0));
+        if self.three_d {
+            self.camera
+                .project(self.positions3[node.index()], rect.height())
+                .map(|p| rect.center() + vec2(p.x, p.y))
+        } else {
+            Some(self.to_screen(rect, self.positions[node.index()]))
+        }
     }
 
     fn to_screen(&self, rect: Rect, world: Pos2) -> Pos2 {
@@ -209,10 +272,8 @@ impl GraphView {
         false
     }
 
-    fn paint(&self, ui: &egui::Ui, graph: &CodeGraph, rect: Rect) {
-        let painter = ui.painter_at(rect);
-        let visuals = ui.visuals();
-
+    /// Which nodes lead to, and follow from, the selected one.
+    fn related(&self, graph: &CodeGraph) -> (Vec<bool>, Vec<bool>) {
         let mut incoming = vec![false; graph.node_count()];
         let mut outgoing = vec![false; graph.node_count()];
         for link in self.links.iter().filter(|l| self.filters.shows(l.kind)) {
@@ -223,6 +284,14 @@ impl GraphView {
                 outgoing[link.to.index()] = true;
             }
         }
+        (incoming, outgoing)
+    }
+
+    fn paint(&self, ui: &egui::Ui, graph: &CodeGraph, rect: Rect) {
+        let painter = ui.painter_at(rect);
+        let visuals = ui.visuals();
+
+        let (incoming, outgoing) = self.related(graph);
 
         for link in &self.links {
             if !self.filters.shows(link.kind)
@@ -254,7 +323,7 @@ impl GraphView {
             if link.resolved {
                 painter.add(Shape::line(points, stroke));
             } else {
-                let dash = (7.0 * self.zoom).max(3.0);
+                let dash = dash_length(&points, (7.0 * self.zoom).max(3.0));
                 painter.extend(Shape::dashed_line(&points, stroke, dash, dash * 0.7));
             }
 
@@ -321,7 +390,8 @@ impl GraphView {
     }
 }
 
-fn category_colors(category: NodeCategory) -> (Color32, Color32) {
+/// Fill and border colors of a node.
+pub fn category_colors(category: NodeCategory) -> (Color32, Color32) {
     match category {
         NodeCategory::Function => (
             Color32::from_rgb(36, 52, 78),
@@ -367,6 +437,13 @@ fn fit_transform(area: Rect, viewport: Vec2) -> (f32, Vec2) {
 }
 
 /// Cubic Bézier control points of an edge, in world coordinates.
+/// Grows the dashes of very long edges: thousands of them per edge would make
+/// a large graph unusable.
+fn dash_length(points: &[Pos2], preferred: f32) -> f32 {
+    let length: f32 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+    preferred.max(length / 80.0)
+}
+
 fn edge_curve(from: Pos2, to: Pos2, kind: EdgeKind) -> [Pos2; 4] {
     let half = NODE_SIZE / 2.0;
     // Separates the different kinds of edge between the same two nodes.
@@ -419,6 +496,98 @@ fn sample([a, b, c, d]: [Pos2; 4]) -> Vec<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{analyzer::analyze, graph::build};
+
+    /// Runs one headless frame that draws the view.
+    fn frame(
+        ctx: &egui::Context,
+        view: &mut GraphView,
+        graph: &CodeGraph,
+        events: Vec<egui::Event>,
+        time: f64,
+    ) -> GraphResponse {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut response = GraphResponse::default();
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| response = view.show(ui, graph));
+        });
+        output.textures_delta.clear();
+        response
+    }
+
+    fn click(at: Pos2) -> [Vec<egui::Event>; 2] {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        [
+            vec![egui::Event::PointerMoved(at), button(true)],
+            vec![button(false)],
+        ]
+    }
+
+    fn sample_graph() -> CodeGraph {
+        build(
+            &analyze(
+                "function a() { return b(); }\nfunction b() { a(); c(c()); }\nfunction c(x) { return x; }\na(); log();",
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn clicking_a_node_selects_it_in_both_modes() {
+        let graph = sample_graph();
+        for three_d in [false, true] {
+            let ctx = egui::Context::default();
+            let mut view = GraphView::new(&graph);
+            view.three_d = three_d;
+            // Two frames so that the panel size and the fit settle.
+            frame(&ctx, &mut view, &graph, vec![], 0.0);
+            frame(&ctx, &mut view, &graph, vec![], 0.1);
+            let node = NodeIndex::new(2);
+            let at = view.screen_position(node).expect("node on screen");
+            let [press, release] = click(at);
+            frame(&ctx, &mut view, &graph, press, 0.2);
+            let response = frame(&ctx, &mut view, &graph, release, 0.25);
+            assert_eq!(view.selected, Some(node), "three_d={three_d}");
+            assert!(response.selection_changed);
+            assert_eq!(response.open, None);
+
+            let [press, release] = click(at);
+            frame(&ctx, &mut view, &graph, press, 0.3);
+            let response = frame(&ctx, &mut view, &graph, release, 0.35);
+            assert_eq!(response.open, Some(node), "double click, three_d={three_d}");
+        }
+    }
+
+    #[test]
+    fn an_empty_or_filtered_graph_draws_without_panicking() {
+        let ctx = egui::Context::default();
+        for graph in [CodeGraph::new(), sample_graph()] {
+            let mut view = GraphView::new(&graph);
+            view.filters = Filters {
+                calls: false,
+                data_flow: false,
+                returns: false,
+                external: false,
+            };
+            for three_d in [false, true] {
+                view.three_d = three_d;
+                view.fit();
+                frame(&ctx, &mut view, &graph, vec![], 0.0);
+                view.reset(&graph);
+                frame(&ctx, &mut view, &graph, vec![], 0.1);
+            }
+        }
+    }
 
     #[test]
     fn fit_centers_and_shrinks_the_area() {

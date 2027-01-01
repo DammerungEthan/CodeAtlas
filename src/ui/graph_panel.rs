@@ -12,8 +12,13 @@ pub fn show(ui: &mut egui::Ui, document: Option<&mut Document>) -> Option<Action
     let mut action = syntax_warnings(ui, document);
     if document.graph.node_count() == 0 {
         ui.centered_and_justified(|ui| ui.weak("No functions or calls found."));
-    } else if document.view.show(ui, &document.graph) {
-        action = Some(Action::FollowSelection);
+    } else {
+        let response = document.view.show(ui, &document.graph);
+        if let Some(node) = response.open {
+            action = Some(Action::Open(node));
+        } else if response.selection_changed {
+            action = Some(Action::FollowSelection);
+        }
     }
     action
 }

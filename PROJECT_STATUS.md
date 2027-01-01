@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** Phase 7 (Release) complete. Version 0.1.1.
+**Current phase:** Phase 7 (Release) complete. Version 0.2.0.
 
 ## Completed
 - File loading with native dialog and error messages.
@@ -9,6 +9,7 @@
 - Scope-aware call resolution and limited data-flow analysis.
 - `petgraph` graph with an interactive `egui` view: layout, pan, zoom, drag, selection, fit/reset, filters.
 - Highlighted source view with navigation and node inspector.
+- 3D graph view and per-function views (`docs/VISUALIZATION.md`).
 - README, project guides in English and Spanish (`docs/`), MIT license, CI.
 - Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
@@ -21,6 +22,7 @@
 See the README. Additional implementation limits:
 - Python dynamic dispatch, decorators, inheritance and advanced binding patterns are only partially analyzed.
 - Columns are counted in bytes.
+- The 3D view takes about 75 ms per frame with 2000 functions.
 - At most 50 syntax errors and 32 origins per consumed value are reported.
 - Files over 1 MiB, and everything after a line over 2000 characters, are not highlighted.
 - `serde` from the planned stack is not used: nothing is serialized.
@@ -29,9 +31,8 @@ See the README. Additional implementation limits:
 - None known.
 
 ## Verification (2027-01-01, Rust 1.101.0)
-- Linux (local): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` (55 tests).
-- Linux and Windows: GitHub Actions on the pull request that added Python.
-- Manual (Linux): the JavaScript interface, as released in 0.1.1. Opening Python files in the interface is not yet released.
+- Linux (local): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`.
+- Manual (Linux, virtual display): 2D, 3D, function gallery and pages with `examples/library.js`.
 
 ## Next task
-Try CodeAtlas on real JavaScript files and record wrong or missing relationships.
+Try the 3D and function views on real files and record what is hard to read.

@@ -1,6 +1,6 @@
 use codeatlas::{
     analyzer::analyze,
-    graph::{CodeGraph, EdgeKind, NodeCategory, build, petgraph::visit::EdgeRef},
+    graph::{CodeGraph, EdgeKind, NodeCategory, build, layout, petgraph::visit::EdgeRef},
     models::Confidence::{self, Partial, Resolved, Unresolved},
 };
 
@@ -171,4 +171,23 @@ fn deeply_nested_calls() {
         ")".repeat(20_000)
     );
     assert_eq!(edges(&graph(&source)).len(), 20_000);
+}
+
+#[test]
+fn layout_is_deterministic_and_places_callees_to_the_right() {
+    let source = "function a() { b(); c(); }\nfunction b() { c(); }\nfunction c() { a(); }\na();";
+    let g = graph(source);
+    let positions = layout(&g);
+    assert_eq!(positions, layout(&graph(source)));
+    let x = |name: &str| {
+        let index = g.node_indices().find(|&n| g[n].name == name).unwrap();
+        positions[index.index()].0
+    };
+    assert!(x("(top level)") < x("a") && x("a") < x("b") && x("b") < x("c"));
+    for (i, a) in positions.iter().enumerate() {
+        assert!(
+            positions[i + 1..].iter().all(|b| a != b),
+            "overlapping nodes"
+        );
+    }
 }

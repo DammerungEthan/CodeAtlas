@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use codeatlas::{
     analyzer::{self, Analysis},
-    graph::{self, CodeGraph},
+    graph::{self, CodeGraph, GraphView},
     services::file_loader,
 };
 use eframe::egui;
 
-use crate::ui::{inspector, overview, sidebar, theme, toolbar};
+use crate::ui::{graph_panel, inspector, sidebar, theme, toolbar};
 
 /// A loaded file with its analysis, computed once when the file is opened.
 pub struct Document {
@@ -17,6 +17,7 @@ pub struct Document {
     pub lines: Vec<String>,
     pub analysis: Analysis,
     pub graph: CodeGraph,
+    pub view: GraphView,
 }
 
 impl Document {
@@ -26,11 +27,13 @@ impl Document {
         let analysis = analyzer::analyze(&source).map_err(|e| fail(&e))?;
         let lines = source.lines().map(str::to_owned).collect();
         let graph = graph::build(&analysis);
+        let view = GraphView::new(&graph);
         Ok(Self {
             path,
             lines,
             analysis,
             graph,
+            view,
         })
     }
 }
@@ -71,7 +74,7 @@ impl eframe::App for CodeAtlasApp {
         // Panel order matters: the central panel takes the remaining space.
         let open_requested = egui::Panel::top("toolbar")
             .show(ui, |ui| {
-                toolbar::show(ui, self.document.as_ref(), self.error.as_deref())
+                toolbar::show(ui, self.document.as_mut(), self.error.as_deref())
             })
             .inner;
 
@@ -87,7 +90,7 @@ impl eframe::App for CodeAtlasApp {
             .size_range(240.0..=900.0)
             .show(ui, |ui| sidebar::show(ui, self.document.as_ref()));
 
-        egui::CentralPanel::default().show(ui, |ui| overview::show(ui, self.document.as_ref()));
+        egui::CentralPanel::default().show(ui, |ui| graph_panel::show(ui, self.document.as_mut()));
 
         if open_requested {
             self.pick_file();

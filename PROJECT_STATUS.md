@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** Phase 4 (Data flow) complete.
+**Current phase:** Phase 5 (Visualization) complete.
 
 ## Completed
 - Phase 1: Cargo project, module skeleton, dark-theme window.
@@ -9,9 +9,10 @@
 - Plain source view with line numbers and a temporary textual list of functions and calls.
 - Scope-aware resolution of direct calls; `petgraph` graph with function, method, entry point and external nodes.
 - Return expression summaries, parameter usage lines, data-flow and return edges.
+- Interactive graph: layered layout, pan, zoom, drag, selection highlight, fit/reset, edge filters.
 
 ## Pending
-- Phases 5–7 (see `CLAUDE.md` §13).
+- Phases 6–7 (see `CLAUDE.md` §13).
 - Dependencies still to add: `syntect` (phase 6), `serde` (only if needed).
 - README completion and Windows build instructions (phase 7).
 
@@ -34,8 +35,8 @@
 
 ## Verification (2026-12-31, Linux, Rust 1.101.0)
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo build`: passed.
-- `cargo test`: 24 tests passed (8 parser/loader, 9 call graph, 7 data flow).
-- Manual: opened `tests/fixtures/calls.js` through the dialog.
+- `cargo test`: 28 tests passed (8 parser/loader, 10 graph and layout, 7 data flow, 3 renderer geometry).
+- Manual: opened `tests/fixtures/demo.js`; dragged, zoomed and selected nodes.
 
 ## Next task
-Phase 5: custom `egui::Painter` graph view (layout, pan, zoom, selection, dragging, edge styles).
+Phase 6: source highlighting and navigation, node inspector, error presentation.

@@ -72,6 +72,31 @@ fn is_sliver(quad: &[Pos2; 4]) -> bool {
     twice_area.abs() / 2.0 < longest * 2.0
 }
 
+/// A filled face with its border. egui joins the corners of a polygon with
+/// miters of unlimited length, which shoot far out of a face seen at a slant, so
+/// the fill has no joins and each side of the border is drawn on its own.
+fn face_shapes(quad: &[Pos2; 4], fill: Color32, border: Stroke) -> Vec<Shape> {
+    let mut mesh = Mesh::default();
+    for &corner in quad {
+        mesh.colored_vertex(corner, fill);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    let mut shapes = vec![Shape::mesh(mesh)];
+    for (i, &corner) in quad.iter().enumerate() {
+        shapes.push(Shape::line_segment([corner, quad[(i + 1) % 4]], border));
+        // Rounds the joint, which thick borders would otherwise leave notched.
+        if border.width > 1.5 {
+            shapes.push(Shape::circle_filled(
+                corner,
+                border.width / 2.0,
+                border.color,
+            ));
+        }
+    }
+    shapes
+}
+
 /// Mixes two opaque colors.
 fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
     let channel = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t) as u8;
@@ -492,11 +517,8 @@ impl GraphView {
                             Side::Left | Side::Right => mix(base, Color32::BLACK, 0.4),
                             Side::Bottom => mix(base, Color32::BLACK, 0.55),
                         };
-                        painter.add(Shape::convex_polygon(
-                            quad.to_vec(),
-                            tone(lit),
-                            Stroke::new(width, tone(border)),
-                        ));
+                        let border = Stroke::new(width, tone(border));
+                        painter.extend(face_shapes(quad, tone(lit), border));
                     }
                     if let Some(galley) = &labels[index] {
                         let color = tone(visuals.strong_text_color());
@@ -576,6 +598,33 @@ impl GraphView {
 mod tests {
     use super::*;
     use crate::{analyzer::analyze, graph::build};
+    use eframe::egui::epaint::{ClippedShape, TessellationOptions, Tessellator};
+
+    #[test]
+    fn borders_stay_on_faces_seen_at_a_slant() {
+        // The underside of a wide block seen from just below it.
+        let quad = [(40.0, 40.0), (330.0, 44.0), (320.0, 50.0), (75.0, 37.0)]
+            .map(|(x, y)| egui::pos2(x, y));
+        let allowed = Rect::from_points(&quad).expand(3.0);
+        let shapes = face_shapes(&quad, Color32::GRAY, Stroke::new(3.0, Color32::WHITE))
+            .into_iter()
+            .map(|shape| ClippedShape {
+                clip_rect: Rect::EVERYTHING,
+                transform_after_tessellation: Default::default(),
+                shape,
+            })
+            .collect();
+        let drawn = Tessellator::new(1.0, TessellationOptions::default(), [1, 1], Vec::new())
+            .tessellate_shapes(shapes);
+        for primitive in drawn {
+            let egui::epaint::Primitive::Mesh(mesh) = primitive.primitive else {
+                panic!("only meshes are expected");
+            };
+            for vertex in mesh.vertices {
+                assert!(allowed.contains(vertex.pos), "{:?}", vertex.pos);
+            }
+        }
+    }
 
     /// Zooming has to scale blocks and the gaps between them alike, or they pile
     /// up when zooming out and leave holes when zooming in.

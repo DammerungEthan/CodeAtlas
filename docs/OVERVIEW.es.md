@@ -61,6 +61,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `README.md` | Presentación, instalación y límites |
 | `LICENSE` | Licencia MIT |
 | `CLAUDE.md` | Especificación del proyecto |
+| `AGENTS.md` | Guía breve para agentes de código |
 | `PROJECT_STATUS.md` | Estado actual, limitaciones y verificaciones |
 | `.gitignore` | Archivos que git no guarda |
 | `.gitattributes` | Fuerza finales de línea iguales en Linux y Windows |

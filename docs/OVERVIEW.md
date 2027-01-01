@@ -61,6 +61,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `README.md` | Introduction, installation and limitations |
 | `LICENSE` | MIT license |
 | `CLAUDE.md` | Project specification |
+| `AGENTS.md` | Short guide for coding agents |
 | `PROJECT_STATUS.md` | Current state, limitations and verification |
 | `.gitignore` | Files git does not track |
 | `.gitattributes` | Same line endings on Linux and Windows |

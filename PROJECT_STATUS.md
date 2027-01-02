@@ -1,6 +1,6 @@
 # Project status
 
-**Current phase:** roadmap phase 9 done. Last release 0.4.0; what follows it is not released.
+**Current phase:** roadmap phase 9 done. Version 0.5.0.
 
 ## Completed
 
@@ -73,4 +73,4 @@ See the README. Additional implementation limits:
 - Frame times (release, loaded machine, median of 11 runs): the 3D view in 0.4.0 is not slower than in 0.3.0 (14.1 against 15.1 ms with 200 functions; minimum with 2000, 36.2 against 36.1 ms). Compare only within one session.
 
 ## Next task
-Phase 10, structural diff (`AGENTS.md` roadmap), only when asked. Before that: decide on a release for phase 9.
+Phase 10, structural diff (`AGENTS.md` roadmap), only when asked.

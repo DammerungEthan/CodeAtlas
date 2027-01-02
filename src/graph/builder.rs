@@ -64,6 +64,7 @@ pub fn build(analysis: &Analysis) -> CodeGraph {
                 variable: None,
                 location: call.location,
                 confidence: call.confidence,
+                reason: call.reason,
             },
         );
     }
@@ -91,6 +92,7 @@ pub fn build(analysis: &Analysis) -> CodeGraph {
                     variable: flow.variable.clone(),
                     location: flow.location,
                     confidence: flow.confidence,
+                    reason: flow.reason,
                 },
             );
         }

@@ -11,11 +11,12 @@ use std::{
 use tree_sitter::Node;
 
 use super::{Binding, Callee, Collector, PendingCall, Sink, SourceLocation, ValueWrite};
+use crate::analyzer::data_flow::Consumer;
 use crate::analyzer::{
     cpp::{self, named},
     frontend::{Frontend, Writes},
 };
-use crate::models::{CallTarget, Confidence, FunctionInfo, FunctionKind};
+use crate::models::{CallTarget, FunctionInfo, FunctionKind, Passed, Reason, Why};
 
 #[derive(Default)]
 pub(super) struct Symbols {
@@ -447,7 +448,7 @@ impl Collector<'_> {
                 if let Some(argument) = node.child_by_field_name("argument")
                     && argument.kind() == "identifier"
                 {
-                    self.assignments.push((scope, self.text(argument), None));
+                    self.assign(scope, self.text(argument), None, argument);
                 }
             }
             "call_expression" => self.cpp_call(node, scope),
@@ -542,7 +543,7 @@ impl Collector<'_> {
                 if parent.kind() == "init_declarator" {
                     self.declare(outer, label, Binding::Function(id));
                 } else {
-                    self.assignments.push((outer, label, Some(id)));
+                    self.assign(outer, label, Some(id), name);
                 }
             }
             node.child_by_field_name("declarator")
@@ -792,12 +793,20 @@ impl Collector<'_> {
     }
 
     fn cpp_arguments(&mut self, node: Node<'_>, scope: usize, arguments: &[Node<'_>]) {
-        for &argument in arguments {
+        let mut spread = false;
+        let arguments = arguments.iter().filter(|a| a.kind() != "comment");
+        for (position, &argument) in arguments.enumerate() {
+            spread |= argument.kind() == "parameter_pack_expansion";
+            let passed = if spread {
+                Passed::Unknown
+            } else {
+                Passed::Position(position)
+            };
             let sources = self.sources(argument, scope);
             if !sources.is_empty() {
                 self.sinks.push(Sink {
                     sources,
-                    consumer: Some(node.id()),
+                    consumer: Consumer::Call(node.id(), passed),
                 });
             }
         }
@@ -1095,7 +1104,7 @@ impl Collector<'_> {
             return;
         }
         self.written_nodes.insert(left.id());
-        self.assignments.push((scope, self.text(left), None));
+        self.assign(scope, self.text(left), None, left);
         if plain {
             self.value_write(scope, scope, left, right, false);
         }
@@ -1258,11 +1267,11 @@ impl Collector<'_> {
         key: &str,
         arguments: &[Option<Kind>],
         label: String,
-        uncertain: impl Fn(bool) -> bool,
-    ) -> (CallTarget, Confidence) {
+        uncertain: impl Fn(bool) -> Option<Why>,
+    ) -> (CallTarget, Option<Reason>) {
         let unknown = (
             CallTarget::Unknown(Some(label.clone())),
-            Confidence::Unresolved,
+            Some(Why::NoOverload.into()),
         );
         let Some(overloads) = self.cpp.functions.get(key) else {
             return unknown;
@@ -1289,11 +1298,12 @@ impl Collector<'_> {
             }
         };
         match signature.definitions[..] {
-            [] => (CallTarget::External(label), Confidence::Unresolved),
-            [id] if overloads.len() == 1 && !uncertain(signature.is_virtual) => {
-                (CallTarget::Local(id), Confidence::Resolved)
+            [] => (CallTarget::External(label), Some(Why::NoDefinition.into())),
+            [id] => {
+                let why = uncertain(signature.is_virtual)
+                    .or_else(|| (overloads.len() > 1).then_some(Why::Overload));
+                (CallTarget::Local(id), why.map(Reason::from))
             }
-            [id] => (CallTarget::Local(id), Confidence::Partial),
             _ => unknown,
         }
     }
@@ -1428,12 +1438,15 @@ impl Collector<'_> {
         arguments: &[Option<Kind>],
         label: String,
         dynamic: bool,
-    ) -> (CallTarget, Confidence) {
+    ) -> (CallTarget, Option<Reason>) {
         let Owner::In(owner) = self.cpp_owner(class, method, false) else {
-            return (CallTarget::Unknown(Some(label)), Confidence::Unresolved);
+            return (
+                CallTarget::Unknown(Some(label)),
+                Some(Why::NoSuchMethod.into()),
+            );
         };
         self.cpp_pick(&join(&owner, method), arguments, label, |is_virtual| {
-            dynamic && (is_virtual || self.cpp_overridable(class, method))
+            (dynamic && (is_virtual || self.cpp_overridable(class, method))).then_some(Why::Virtual)
         })
     }
 
@@ -1447,17 +1460,17 @@ impl Collector<'_> {
         method: &str,
         arrow: bool,
         label: &str,
-    ) -> (CallTarget, Confidence) {
+    ) -> (CallTarget, Option<Reason>) {
         let unknown = || {
             (
                 CallTarget::Unknown(Some(label.to_owned())),
-                Confidence::Unresolved,
+                Some(Why::UnknownType.into()),
             )
         };
         let external = || {
             (
                 CallTarget::External(label.to_owned()),
-                Confidence::Unresolved,
+                Some(Why::NotDefinedHere.into()),
             )
         };
         let class = call.class.as_deref();
@@ -1560,9 +1573,10 @@ impl Collector<'_> {
         scope: usize,
         call: &CppCall,
         writes: &Writes<'_>,
-    ) -> (CallTarget, Confidence) {
-        let unknown = |name: String| (CallTarget::Unknown(Some(name)), Confidence::Unresolved);
-        let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);
+    ) -> (CallTarget, Option<Reason>) {
+        let unknown = |name: String, why: Why| (CallTarget::Unknown(Some(name)), Some(why.into()));
+        let external =
+            |name: String| (CallTarget::External(name), Some(Why::NotDefinedHere.into()));
         let kinds = self.cpp_kinds(scope, call);
         let arguments = kinds.as_slice();
         match &call.target {
@@ -1570,8 +1584,8 @@ impl Collector<'_> {
                 // The preprocessor replaces macros before names mean anything.
                 if let Some(found) = self.cpp.macros.get(name) {
                     return match found {
-                        Some(id) => (CallTarget::Local(*id), Confidence::Resolved),
-                        None => unknown(name.clone()),
+                        Some(id) => (CallTarget::Local(*id), None),
+                        None => unknown(name.clone(), Why::DeclaredTwice),
                     };
                 }
                 // Variables and lambdas hide functions.
@@ -1579,15 +1593,18 @@ impl Collector<'_> {
                     let written = writes
                         .get(&(Some(declared), name.as_str()))
                         .map_or(&[][..], Vec::as_slice);
+                    let partly =
+                        |id, why, line| (CallTarget::Local(id), Some(Reason { why, line }));
                     return match (binding, written) {
-                        (Binding::Function(id), []) => {
-                            (CallTarget::Local(id), Confidence::Resolved)
+                        (Binding::Function(id), []) => (CallTarget::Local(id), None),
+                        (Binding::Function(id), &[(_, line), ..]) => {
+                            partly(id, Why::Reassigned, line)
                         }
-                        (Binding::Function(id), _) => (CallTarget::Local(id), Confidence::Partial),
-                        (Binding::Empty, &[Some(id)]) => {
-                            (CallTarget::Local(id), Confidence::Partial)
+                        (Binding::Empty, &[(Some(id), line)]) => {
+                            partly(id, Why::AssignedLater, line)
                         }
-                        _ => unknown(name.clone()),
+                        (Binding::Ambiguous, _) => unknown(name.clone(), Why::DeclaredTwice),
+                        _ => unknown(name.clone(), Why::ValueCall),
                     };
                 }
                 // Members, inherited ones included, come before outer names.
@@ -1601,7 +1618,10 @@ impl Collector<'_> {
                                 &join(&owner, name),
                                 arguments,
                                 name.clone(),
-                                |is_virtual| is_virtual || self.cpp_overridable(class, name),
+                                |is_virtual| {
+                                    (is_virtual || self.cpp_overridable(class, name))
+                                        .then_some(Why::Virtual)
+                                },
                             );
                         }
                         Owner::Missing { unseen: u } => unseen = u,
@@ -1614,7 +1634,9 @@ impl Collector<'_> {
                 if !self.cpp.functions.contains_key(&key) {
                     key = join(&key, name);
                 }
-                self.cpp_pick(&key, arguments, name.clone(), |_| unseen)
+                self.cpp_pick(&key, arguments, name.clone(), |_| {
+                    unseen.then_some(Why::IncompleteClass)
+                })
             }
             Target::Member {
                 root,
@@ -1625,7 +1647,7 @@ impl Collector<'_> {
             } => self.cpp_member(scope, call, root, steps, method, *arrow, label),
             Target::Construct(class) => {
                 let key = join(class, last_part(class));
-                self.cpp_pick(&key, arguments, class.clone(), |_| false)
+                self.cpp_pick(&key, arguments, class.clone(), |_| None)
             }
             Target::Qualified(parts) => {
                 let path = parts.join("::");
@@ -1635,7 +1657,7 @@ impl Collector<'_> {
                     {
                         key = join(&key, last);
                     }
-                    return self.cpp_pick(&key, arguments, path, |_| false);
+                    return self.cpp_pick(&key, arguments, path, |_| None);
                 }
                 // `Derived::f` or `Base::f` for an inherited member.
                 if let Some((method, class)) = parts.split_last()

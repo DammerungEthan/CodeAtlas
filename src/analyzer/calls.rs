@@ -14,7 +14,8 @@ use super::{
     functions,
 };
 use crate::models::{
-    CallSite, CallTarget, Confidence, Flow, FunctionInfo, ParameterUse, ReturnInfo,
+    CallSite, CallTarget, Confidence, Flow, FunctionInfo, ParameterUse, Reason, ReturnInfo,
+    Returned, Why,
 };
 
 /// Index of the program scope.
@@ -92,8 +93,8 @@ pub(super) struct Collector<'s> {
     cpp: cpp::Symbols,
     /// Open scopes as `(syntax depth, scope index)`.
     open: Vec<(usize, usize)>,
-    /// `(scope, name, assigned function)` for every reassignment.
-    assignments: Vec<(usize, String, Option<usize>)>,
+    /// `(scope, name, assigned function, line)` for every reassignment.
+    assignments: Vec<(usize, String, Option<usize>, Option<usize>)>,
     /// Methods by `(container, name, static)`; `None` marks duplicates.
     members: HashMap<(usize, String, bool), Option<usize>>,
     /// The single named base of a class node: `(scope, position, name)`.
@@ -224,8 +225,15 @@ impl<'s> Collector<'s> {
     fn reassign_pattern(&mut self, scope: usize, pattern: Node<'_>) {
         for name in pattern_names(pattern) {
             self.written_nodes.insert(name.id());
-            self.assignments.push((scope, self.text(name), None));
+            self.assign(scope, self.text(name), None, name);
         }
+    }
+
+    /// Records that `name` is given another value at `node`.
+    fn assign(&mut self, scope: usize, name: String, function: Option<usize>, node: Node<'_>) {
+        // Lines of a header are not lines of the source on screen.
+        let line = (!self.cpp.header).then(|| node.start_position().row + 1);
+        self.assignments.push((scope, name, function, line));
     }
 
     /// Records the value given to every name in `pattern`. The names belong to
@@ -280,46 +288,60 @@ impl<'s> Collector<'s> {
     }
 
     /// A syntax error anywhere may hide a declaration that would change what a
-    /// name refers to, so `has_errors` rules out certainty for the whole file.
+    /// name refers to, so `error_line` rules out certainty for the whole file.
     pub(super) fn finish(
         self,
-        has_errors: bool,
+        error_line: Option<usize>,
         functions: &mut [FunctionInfo],
-    ) -> (Vec<CallSite>, Vec<Flow>) {
+    ) -> (Vec<CallSite>, Vec<Flow>, Vec<Returned>) {
         // Group reassignments by the binding they modify.
-        let mut writes: HashMap<(Option<usize>, &str), Vec<Option<usize>>> = HashMap::new();
-        for (scope, name, function) in &self.assignments {
+        let mut writes: Writes<'_> = HashMap::new();
+        for (scope, name, function, line) in &self.assignments {
             let declared = self.lookup(*scope, name).map(|(scope, _)| scope);
             writes
                 .entry((declared, name.as_str()))
                 .or_default()
-                .push(*function);
+                .push((*function, *line));
         }
 
         let calls: Vec<CallSite> = self
             .calls
             .iter()
             .map(|(call, immediate)| {
-                let (target, mut confidence) =
+                let (target, mut reason) =
                     match immediate.and_then(|node| self.function_nodes.get(&node)) {
-                        Some(&id) => (CallTarget::Local(id), Confidence::Resolved),
+                        Some(&id) => (CallTarget::Local(id), None),
                         None => self.resolve(call, &writes),
                     };
-                if has_errors && confidence == Confidence::Resolved {
-                    confidence = Confidence::Partial;
+                if let (Some(Reason { why, line }), CallTarget::Local(id)) = (&mut reason, &target)
+                    && *why == Why::Decorated
+                {
+                    *line = Some(functions[*id].location.start_line);
                 }
+                if reason.is_none() && error_line.is_some() {
+                    reason = Some(Reason {
+                        why: Why::SyntaxErrors,
+                        line: error_line,
+                    });
+                }
+                let confidence = match (&reason, &target) {
+                    (None, _) => Confidence::Resolved,
+                    (Some(_), CallTarget::Local(_)) => Confidence::Partial,
+                    (Some(_), _) => Confidence::Unresolved,
+                };
                 CallSite {
                     caller: self.scopes[call.scope].function,
                     target,
                     confidence,
+                    reason,
                     location: call.location,
                 }
             })
             .collect();
 
-        let flows = self.flows(&calls, &self.call_nodes, &writes);
+        let (flows, returned) = self.flows(&calls, &self.call_nodes, &writes);
         self.describe(functions);
-        (calls, flows)
+        (calls, flows, returned)
     }
 
     /// Fills in the return and parameter details of each function.
@@ -362,9 +384,17 @@ impl<'s> Collector<'s> {
         }
     }
 
-    fn resolve(&self, call: &PendingCall, writes: &Writes<'_>) -> (CallTarget, Confidence) {
-        let unknown = |name: Option<String>| (CallTarget::Unknown(name), Confidence::Unresolved);
-        let external = |name: String| (CallTarget::External(name), Confidence::Unresolved);
+    fn resolve(&self, call: &PendingCall, writes: &Writes<'_>) -> (CallTarget, Option<Reason>) {
+        let unknown =
+            |name: Option<String>, why: Why| (CallTarget::Unknown(name), Some(why.into()));
+        let external = |name: String, imported: bool| {
+            let why = if imported {
+                Why::Imported
+            } else {
+                Why::NotDefinedHere
+            };
+            (CallTarget::External(name), Some(why.into()))
+        };
         match &call.callee {
             Callee::Name(name) => {
                 let found = self.lookup(call.scope, name);
@@ -374,7 +404,7 @@ impl<'s> Collector<'s> {
                     .map_or(&[][..], Vec::as_slice);
                 // The single function ever assigned to the name, if that is all.
                 let assigned = match written {
-                    [Some(id)] => Some(*id),
+                    [(Some(id), line)] => Some((*id, *line)),
                     _ => None,
                 };
                 let frontend = self.frontend;
@@ -382,48 +412,55 @@ impl<'s> Collector<'s> {
                 if found.is_some_and(|(scope, _)| {
                     frontend.used_too_early(self, scope, here.0, here.1, name)
                 }) {
-                    return unknown(Some(name.clone()));
+                    return unknown(Some(name.clone()), Why::UsedTooEarly);
                 }
                 let replaced = found.is_some_and(|(scope, _)| {
                     frontend.may_be_replaced(self, scope, here.0, here.1, name)
                 });
+                let partly = |id, why, line| (CallTarget::Local(id), Some(Reason { why, line }));
+                let rewritten = written.first().and_then(|&(_, line)| line);
                 match found.map(|(_, binding)| binding) {
                     Some(Binding::Function(id)) if written.is_empty() && !replaced => {
-                        (CallTarget::Local(id), Confidence::Resolved)
+                        (CallTarget::Local(id), None)
                     }
-                    Some(Binding::Function(id) | Binding::Decorated(id)) => {
-                        (CallTarget::Local(id), Confidence::Partial)
+                    Some(Binding::Function(id)) if written.is_empty() => {
+                        partly(id, Why::MayBeReplaced, None)
                     }
-                    Some(Binding::Empty) | None if let Some(id) = assigned => {
-                        (CallTarget::Local(id), Confidence::Partial)
+                    Some(Binding::Function(id)) => partly(id, Why::Reassigned, rewritten),
+                    Some(Binding::Decorated(id)) => partly(id, Why::Decorated, None),
+                    Some(Binding::Empty) | None if let Some((id, line)) = assigned => {
+                        partly(id, Why::AssignedLater, line)
                     }
                     Some(Binding::Value)
-                        if let Some(id) =
+                        if let Some((id, line)) =
                             self.through_alias(call.scope, call.position, name, writes) =>
                     {
-                        (CallTarget::Local(id), Confidence::Partial)
+                        partly(id, Why::ThroughVariable, line)
                     }
-                    None | Some(Binding::Import) => external(name.clone()),
-                    Some(_) => unknown(Some(name.clone())),
+                    None => external(name.clone(), false),
+                    Some(Binding::Import) => external(name.clone(), true),
+                    Some(Binding::Ambiguous) => unknown(Some(name.clone()), Why::DeclaredTwice),
+                    Some(_) => unknown(Some(name.clone()), Why::ValueCall),
                 }
             }
             Callee::Member { object, property } => {
                 let label = format!("{object}.{property}");
                 let found = self.lookup(call.scope, object);
-                if found.is_some_and(|(scope, _)| {
-                    let reassigned = self.frontend.reassignment_hides_members()
-                        && writes.contains_key(&(Some(scope), object.as_str()));
+                if let Some((scope, _)) = found {
+                    if self.frontend.reassignment_hides_members()
+                        && let Some(written) = writes.get(&(Some(scope), object.as_str()))
+                    {
+                        let line = written.first().and_then(|&(_, line)| line);
+                        let why = Why::Reassigned;
+                        return (CallTarget::Unknown(Some(label)), Some(Reason { why, line }));
+                    }
                     // Such as a Python class before its definition runs.
-                    reassigned
-                        || self.frontend.used_too_early(
-                            self,
-                            scope,
-                            call.scope,
-                            call.position,
-                            object,
-                        )
-                }) {
-                    return unknown(Some(label));
+                    if self
+                        .frontend
+                        .used_too_early(self, scope, call.scope, call.position, object)
+                    {
+                        return unknown(Some(label), Why::UsedTooEarly);
+                    }
                 }
                 let member = |container, is_static| {
                     self.member(container, property, is_static, label.clone(), writes)
@@ -434,13 +471,21 @@ impl<'s> Collector<'s> {
                         member(node, true)
                     }
                     Some(Binding::Value)
-                        if let Some(node) =
+                        if let Some((node, line)) =
                             self.instance_class(call.scope, call.position, object, writes) =>
                     {
-                        member(node, false)
+                        let (target, mut reason) = member(node, false);
+                        if matches!(target, CallTarget::Local(_)) {
+                            reason = Some(Reason {
+                                why: Why::BuiltObject,
+                                line,
+                            });
+                        }
+                        (target, reason)
                     }
-                    None | Some(Binding::Import) => external(label),
-                    Some(_) => unknown(Some(label)),
+                    None => external(label, false),
+                    Some(Binding::Import) => external(label, true),
+                    Some(_) => unknown(Some(label), Why::UnknownReceiver),
                 }
             }
             Callee::ThisMember(property) => {
@@ -449,7 +494,7 @@ impl<'s> Collector<'s> {
                     Some((container, is_static)) => {
                         self.member(container, property, is_static, label, writes)
                     }
-                    None => unknown(Some(label)),
+                    None => unknown(Some(label), Why::UnknownReceiver),
                 }
             }
             Callee::SuperMember(property) => {
@@ -459,13 +504,18 @@ impl<'s> Collector<'s> {
                 });
                 match base {
                     Some((class, is_static)) => {
-                        self.member(class, property, is_static, label, writes)
+                        let (target, mut reason) =
+                            self.member(class, property, is_static, label, writes);
+                        if matches!(target, CallTarget::Local(_)) {
+                            reason = Some(Why::InheritedMember.into());
+                        }
+                        (target, reason)
                     }
-                    None => unknown(Some(label)),
+                    None => unknown(Some(label), Why::UnknownReceiver),
                 }
             }
-            Callee::Path(path) => external(path.clone()),
-            Callee::Dynamic => unknown(None),
+            Callee::Path(path) => (CallTarget::External(path.clone()), Some(Why::Path.into())),
+            Callee::Dynamic => unknown(None, Why::Dynamic),
             Callee::Cpp(cpp) => self.resolve_cpp(call.scope, cpp, writes),
         }
     }

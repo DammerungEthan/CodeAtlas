@@ -168,6 +168,14 @@ CodeAtlas would rather leave a line out than invent one. Every relationship says
 | **Partial** | The likely target, but it could differ at run time |
 | **Unresolved** | External or unknown callee |
 
+You can also ask the graph:
+
+- **Why?** Select a function and the inspector says why each link is not resolved, and on which line that shows.
+- **Impact:** everything that can reach it through calls, with the uncertain part kept apart.
+- **Path from here:** how it reaches another function, call by call.
+- **Follow:** where a parameter or a result travels. It stops where the receiving parameter is not known.
+- **Reading order:** a tour of the functions, leaves first or callers first.
+
 Call resolution is also measured in CI against [annotated programs](tests/corpus) that say what really runs:
 
 | | Drawn links that are right | Real links found |
@@ -248,11 +256,11 @@ The analyzer and the graph model know nothing about the interface, and a file is
 
 ## Where it is going
 
-The direction is to move from drawing code to **answering questions about it**: why a link is uncertain, what a change would affect, what changed since the last commit, and then whole projects. These are proposals, described in the [roadmap](AGENTS.md#roadmap).
+The direction is to move from drawing code to **answering questions about it**: what changed since the last commit, and then whole projects. These are proposals, described in the [roadmap](AGENTS.md#roadmap).
 
 ## Contributing
 
-Issues and pull requests are welcome, and a small file that CodeAtlas gets wrong is one of the most useful things you can send. Before submitting:
+See [CONTRIBUTING.md](CONTRIBUTING.md) ([español](docs/CONTRIBUTING.es.md)), whether or not you use an AI tool; if you do, saying so is required. Issues and pull requests are welcome, and a small file that CodeAtlas gets wrong is one of the most useful things you can send. Before submitting:
 
 ```sh
 cargo fmt

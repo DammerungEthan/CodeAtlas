@@ -5,11 +5,12 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use super::{Binding, Callee, Collector, PendingCall, Sink, SourceLocation};
+use crate::analyzer::data_flow::Consumer;
 use crate::analyzer::{
     frontend::{Frontend, Redirect},
     python,
 };
-use crate::models::FunctionInfo;
+use crate::models::{FunctionInfo, Passed};
 
 #[derive(Clone, Copy)]
 enum Redirection {
@@ -180,7 +181,7 @@ impl Collector<'_> {
                     self.written_nodes.insert(name.id());
                     let label = self.text(name);
                     if self.python_redirected(scope, &label) {
-                        self.assignments.push((scope, label, None));
+                        self.assign(scope, label, None, name);
                     } else {
                         self.python
                             .definitions
@@ -244,7 +245,7 @@ impl Collector<'_> {
                             // The lambda is bound when visited.
                         } else {
                             if exists {
-                                self.assignments.push((scope, label.clone(), None));
+                                self.assign(scope, label.clone(), None, name);
                             } else {
                                 self.declare(scope, label, Binding::Value);
                             }
@@ -338,7 +339,7 @@ impl Collector<'_> {
                         self.written_nodes.insert(binding.id());
                         let label = self.text(binding);
                         if self.python_redirected(scope, &label) {
-                            self.assignments.push((scope, label, None));
+                            self.assign(scope, label, None, binding);
                         } else {
                             self.declare(scope, label, Binding::Import);
                         }
@@ -360,7 +361,22 @@ impl Collector<'_> {
                 }
                 if let Some(arguments) = node.child_by_field_name("arguments") {
                     let mut cursor = arguments.walk();
+                    let mut spread = false;
+                    let mut position = 0;
                     for argument in arguments.named_children(&mut cursor) {
+                        if argument.kind() == "comment" {
+                            continue;
+                        }
+                        spread |= matches!(argument.kind(), "list_splat" | "dictionary_splat");
+                        let keyword = argument
+                            .child_by_field_name("name")
+                            .filter(|_| argument.kind() == "keyword_argument");
+                        let passed = match keyword {
+                            Some(name) => Passed::Keyword(self.text(name)),
+                            None if spread => Passed::Unknown,
+                            None => Passed::Position(position),
+                        };
+                        position += 1;
                         let value = if argument.kind() == "keyword_argument" {
                             argument.child_by_field_name("value").unwrap_or(argument)
                         } else {
@@ -370,7 +386,7 @@ impl Collector<'_> {
                         if !sources.is_empty() {
                             self.sinks.push(Sink {
                                 sources,
-                                consumer: Some(node.id()),
+                                consumer: Consumer::Call(node.id(), passed),
                             });
                         }
                     }
@@ -397,7 +413,7 @@ impl Collector<'_> {
                 Binding::Function(id)
             };
             if self.python_redirected(outer, &label) {
-                self.assignments.push((outer, label.clone(), Some(id)));
+                self.assign(outer, label.clone(), Some(id), name);
             } else {
                 self.python
                     .definitions
@@ -431,7 +447,7 @@ impl Collector<'_> {
             if self.scopes[outer].bindings.contains_key(&label)
                 || self.python_redirected(outer, &label)
             {
-                self.assignments.push((outer, label, Some(id)));
+                self.assign(outer, label, Some(id), name);
             } else {
                 let end = crate::analyzer::functions::owner(node)
                     .map_or(node.end_byte(), |(parent, _)| parent.end_byte());
@@ -544,7 +560,7 @@ impl Collector<'_> {
             if self.scopes[scope].bindings.contains_key(&label)
                 || self.python_redirected(scope, &label)
             {
-                self.assignments.push((scope, label, None));
+                self.assign(scope, label, None, name);
             } else {
                 self.declare(scope, label, Binding::Value);
             }

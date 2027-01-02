@@ -5,7 +5,10 @@ use std::fmt;
 
 use petgraph::graph::DiGraph;
 
-use crate::{analyzer::SourceLocation, models::Confidence};
+use crate::{
+    analyzer::SourceLocation,
+    models::{Confidence, Reason},
+};
 
 /// One edge per relationship site, so parallel edges are expected.
 pub type CodeGraph = DiGraph<Node, Edge>;
@@ -61,4 +64,5 @@ pub struct Edge {
     pub variable: Option<String>,
     pub location: SourceLocation,
     pub confidence: Confidence,
+    pub reason: Option<Reason>,
 }

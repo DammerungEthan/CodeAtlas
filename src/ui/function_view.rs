@@ -266,7 +266,7 @@ fn page(ui: &mut egui::Ui, document: &mut Document, node: NodeIndex) -> Option<A
                             "No corresponde a ninguna función de este archivo.",
                         ));
                     }
-                    inspector::signature(&mut columns[0], document, node, &mut action);
+                    inspector::signature(&mut columns[0], document, node, &mut action, None);
                     for (column, direction) in [(1, Direction::Incoming), (2, Direction::Outgoing)]
                     {
                         inspector::relations(

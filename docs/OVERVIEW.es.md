@@ -62,6 +62,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `LICENSE` | Licencia MIT |
 | `CLAUDE.md` | Especificación del proyecto |
 | `AGENTS.md` | Guía breve para agentes de código |
+| `CONTRIBUTING.md`, `docs/CONTRIBUTING.es.md` | Guía para quien contribuye, con o sin IA |
 | `PROJECT_STATUS.md` | Estado actual, limitaciones y verificaciones |
 | `.gitignore` | Archivos que git no guarda |
 | `.gitattributes` | Fuerza finales de línea iguales en Linux y Windows |
@@ -118,6 +119,11 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `renderer/space.rs` | Dibuja el grafo en perspectiva |
 | `space.rs` | Disposición 3D y cámara |
 | `neighborhood.rs` | Vecinos directos de un nodo |
+| `impact.rs` | Todo lo que puede llegar a un nodo mediante llamadas |
+| `path.rs` | Cadena de llamadas más corta entre dos funciones |
+| `value.rs` | Por dónde viaja un parámetro o un resultado |
+| `order.rs` | Orden de lectura de las funciones |
+| `trail.rs` | Lo que el grafo ilumina como respuesta |
 
 ### `src/services/`: acceso al sistema
 
@@ -147,6 +153,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `sidebar.rs` | Panel izquierdo con el código |
 | `graph_panel.rs` | Panel central: grafo y avisos de sintaxis |
 | `inspector.rs` | Panel inferior con los detalles del nodo seleccionado |
+| `ask.rs` | Paneles de camino, valor seguido y orden de lectura |
 | `function_view.rs` | Lista, galería y página de cada función |
 | `theme.rs` | Tema oscuro |
 | `about.rs` | Ventana «Acerca de» |
@@ -161,6 +168,7 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `cpp_tests.rs` | Análisis de C++ |
 | `fixtures/example.cpp` | Ejemplo de C++ |
 | `parser_tests.rs` | Funciones, parámetros, posiciones y carga de archivos |
+| `ask_tests.rs` | Por qué un enlace no está resuelto, impacto, caminos, valores seguidos y orden de lectura |
 | `follow_tests.rs` | Cuándo seguir una variable o una clase base, y cuándo no |
 | `graph_tests.rs` | Llamadas, ámbitos y disposición del grafo |
 | `data_flow_tests.rs` | Flujo de datos y retornos |

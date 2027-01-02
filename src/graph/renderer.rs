@@ -12,7 +12,8 @@ use eframe::egui::{
 use petgraph::{graph::NodeIndex, visit::EdgeRef};
 
 use super::{
-    CodeGraph, EdgeKind, NodeCategory,
+    CodeGraph, EdgeKind, NodeCategory, Start, Trail,
+    impact::impact,
     layout::layout,
     space::{Camera, Vec3, layout3d},
 };
@@ -24,6 +25,8 @@ const MAX_LABEL: usize = 24;
 
 const INCOMING: Color32 = Color32::from_rgb(200, 130, 255);
 const OUTGOING: Color32 = Color32::from_rgb(80, 220, 220);
+/// Callers that only reach the selection through an unresolved call.
+const POSSIBLE: Color32 = Color32::from_rgb(235, 170, 60);
 
 mod space;
 
@@ -141,6 +144,20 @@ struct Link {
     resolved: bool,
 }
 
+/// The question the highlight answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Lens {
+    /// What is next to the selection.
+    #[default]
+    Neighbors,
+    /// Everything that can reach the selection.
+    Impact,
+    /// How the function reaches the selection.
+    Path(NodeIndex),
+    /// Where a parameter or a result travels.
+    Value(Start),
+}
+
 /// View state for one graph. Positions are in world coordinates.
 pub struct GraphView {
     positions: Vec<Pos2>,
@@ -158,6 +175,10 @@ pub struct GraphView {
     /// Draw the grid under the 3D graph.
     pub floor: bool,
     pub selected: Option<NodeIndex>,
+    /// What the highlight around the selection means.
+    pub lens: Lens,
+    /// Highlighted instead of the neighbors: the answer to a path or a value.
+    pub trail: Option<Trail>,
     pub filters: Filters,
     pub style: GraphStyle,
     /// Factor applied to the distances of the 2D layout.
@@ -195,6 +216,8 @@ impl GraphView {
             three_d: false,
             floor: true,
             selected: None,
+            lens: Lens::default(),
+            trail: None,
             filters: Filters::default(),
             style: GraphStyle::default(),
             spacing: 1.0,
@@ -257,6 +280,10 @@ impl GraphView {
     pub fn adopt(&mut self, old: &GraphView) {
         self.filters = old.filters;
         self.three_d = old.three_d;
+        // The other questions are about nodes of the previous graph.
+        if old.lens == Lens::Impact {
+            self.lens = Lens::Impact;
+        }
         self.pan = old.pan;
         self.zoom = old.zoom;
         self.fit_requested = old.fit_requested;
@@ -422,7 +449,37 @@ impl GraphView {
         false
     }
 
-    /// Which nodes lead to, and follow from, the selected one.
+    /// Colors of the two groups that [`Self::related_to`] returns.
+    fn related_colors(&self) -> (Color32, Color32) {
+        if self.lens == Lens::Impact {
+            (INCOMING, POSSIBLE)
+        } else {
+            (INCOMING, OUTGOING)
+        }
+    }
+
+    /// Whether a link is part of what is highlighted around `focus`.
+    fn touches(
+        &self,
+        focus: Option<NodeIndex>,
+        related: &(Vec<bool>, Vec<bool>),
+        link: &Link,
+    ) -> bool {
+        let Some(focus) = focus else {
+            return false;
+        };
+        if let Some(trail) = &self.trail {
+            return trail.links.contains(&(link.from, link.to, link.kind));
+        }
+        if self.lens != Lens::Impact {
+            return focus == link.from || focus == link.to;
+        }
+        let inside = |n: NodeIndex| n == focus || related.0[n.index()] || related.1[n.index()];
+        link.kind == EdgeKind::Call && inside(link.from) && inside(link.to)
+    }
+
+    /// Which nodes lead to, and follow from, the selected one. In impact mode,
+    /// which certainly and which possibly reach it.
     fn related(&self, graph: &CodeGraph) -> (Vec<bool>, Vec<bool>) {
         self.related_to(graph, self.selected)
     }
@@ -430,6 +487,24 @@ impl GraphView {
     fn related_to(&self, graph: &CodeGraph, focus: Option<NodeIndex>) -> (Vec<bool>, Vec<bool>) {
         let mut incoming = vec![false; graph.node_count()];
         let mut outgoing = vec![false; graph.node_count()];
+        if let Some(trail) = &self.trail {
+            for node in &trail.nodes {
+                incoming[node.index()] = focus != Some(*node);
+            }
+            return (incoming, outgoing);
+        }
+        if self.lens == Lens::Impact {
+            if let Some(focus) = focus {
+                let found = impact(graph, focus);
+                for reached in found.certain {
+                    incoming[reached.node.index()] = true;
+                }
+                for reached in found.uncertain {
+                    outgoing[reached.node.index()] = true;
+                }
+            }
+            return (incoming, outgoing);
+        }
         for link in self.links.iter().filter(|l| self.filters.shows(l.kind)) {
             if Some(link.to) == focus {
                 incoming[link.from.index()] = true;
@@ -445,7 +520,8 @@ impl GraphView {
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
 
-        let (incoming, outgoing) = self.related(graph);
+        let related = self.related(graph);
+        let (into, out) = self.related_colors();
 
         for link in &self.links {
             if !self.filters.shows(link.kind)
@@ -454,9 +530,7 @@ impl GraphView {
             {
                 continue;
             }
-            let touches = self
-                .selected
-                .is_some_and(|s| s == link.from || s == link.to);
+            let touches = self.touches(self.selected, &related, link);
             let mut color = edge_color(link.kind, ui.visuals().dark_mode);
             if self.selected.is_some() && !touches {
                 color = color.gamma_multiply(self.style.fade * 0.45);
@@ -508,6 +582,7 @@ impl GraphView {
             ));
         }
 
+        let (incoming, outgoing) = &related;
         let font_size = (13.0 * self.zoom).round();
         for node in graph.node_indices() {
             if !self.visible(graph, node) {
@@ -527,9 +602,9 @@ impl GraphView {
             let border = if selected {
                 Stroke::new(3.0, visuals.strong_text_color())
             } else if incoming[index] {
-                Stroke::new(2.5, INCOMING)
+                Stroke::new(2.5, into)
             } else if outgoing[index] {
-                Stroke::new(2.5, OUTGOING)
+                Stroke::new(2.5, out)
             } else {
                 Stroke::new(1.0, accent.gamma_multiply(0.55))
             };

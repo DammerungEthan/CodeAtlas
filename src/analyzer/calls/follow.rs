@@ -6,7 +6,7 @@ use tree_sitter::Node;
 
 use super::{Binding, Collector, unparenthesized};
 use crate::analyzer::frontend::Writes;
-use crate::models::{CallTarget, Confidence};
+use crate::models::{CallTarget, Reason, Why};
 
 /// Bounds chains of aliases and base classes, including circular ones.
 const MAX_STEPS: usize = 8;
@@ -24,6 +24,7 @@ pub(super) struct Origin {
     /// Where the value is evaluated.
     scope: usize,
     position: usize,
+    line: usize,
 }
 
 impl Collector<'_> {
@@ -45,6 +46,7 @@ impl Collector<'_> {
             held,
             scope,
             position: value.start_byte(),
+            line: value.start_position().row + 1,
         };
         self.origins.insert((target, self.text(name)), origin);
     }
@@ -92,20 +94,23 @@ impl Collector<'_> {
         (!changed).then_some(node)
     }
 
-    /// The function a variable stands for: `handler = load; handler()`.
+    /// The function a variable stands for, and the line that gives it to the
+    /// variable: `handler = load; handler()`.
     pub(super) fn through_alias(
         &self,
         mut scope: usize,
         mut position: usize,
         name: &str,
         writes: &Writes<'_>,
-    ) -> Option<usize> {
+    ) -> Option<(usize, Option<usize>)> {
         let mut name = name;
+        let mut line = None;
         for _ in 0..MAX_STEPS {
             let origin = self.held(scope, position, name, writes)?;
             let Held::Name(next) = &origin.held else {
                 return None;
             };
+            line = line.or(Some(origin.line));
             (scope, position, name) = (origin.scope, origin.position, next);
             match self.lookup(scope, name)? {
                 (declared, Binding::Function(id)) => {
@@ -113,7 +118,7 @@ impl Collector<'_> {
                         || self
                             .frontend
                             .used_too_early(self, declared, scope, position, name);
-                    return (!changed).then_some(id);
+                    return (!changed).then_some((id, line));
                 }
                 (_, Binding::Value) => {}
                 _ => return None,
@@ -122,19 +127,20 @@ impl Collector<'_> {
         None
     }
 
-    /// The class of the object held by `name`: `store = Store(); store.add()`.
+    /// The class of the object held by `name`, and the line that builds it:
+    /// `store = Store(); store.add()`.
     pub(super) fn instance_class(
         &self,
         scope: usize,
         position: usize,
         name: &str,
         writes: &Writes<'_>,
-    ) -> Option<usize> {
+    ) -> Option<(usize, Option<usize>)> {
         let origin = self.held(scope, position, name, writes)?;
         match &origin.held {
-            Held::InstanceOf(class) => {
-                self.class_named(origin.scope, origin.position, class, writes)
-            }
+            Held::InstanceOf(class) => self
+                .class_named(origin.scope, origin.position, class, writes)
+                .map(|node| (node, Some(origin.line))),
             Held::Name(_) => None,
         }
     }
@@ -158,21 +164,36 @@ impl Collector<'_> {
         is_static: bool,
         label: String,
         writes: &Writes<'_>,
-    ) -> (CallTarget, Confidence) {
+    ) -> (CallTarget, Option<Reason>) {
+        let mut why = Why::NoSuchMethod;
+        let mut inherited = false;
         for _ in 0..MAX_STEPS {
             match self
                 .members
                 .get(&(container, property.to_owned(), is_static))
             {
-                Some(&Some(id)) => return (CallTarget::Local(id), Confidence::Partial),
+                Some(&Some(id)) => {
+                    let why = if inherited {
+                        Why::InheritedMember
+                    } else {
+                        Why::Member
+                    };
+                    return (CallTarget::Local(id), Some(why.into()));
+                }
                 // Defined twice.
-                Some(None) => break,
+                Some(None) => {
+                    why = Why::SeveralMethods;
+                    break;
+                }
                 None => match self.base_class(container, writes) {
-                    Some(base) => container = base,
+                    Some(base) => {
+                        container = base;
+                        inherited = true;
+                    }
                     None => break,
                 },
             }
         }
-        (CallTarget::Unknown(Some(label)), Confidence::Unresolved)
+        (CallTarget::Unknown(Some(label)), Some(why.into()))
     }
 }

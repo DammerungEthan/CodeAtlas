@@ -5,8 +5,9 @@ use tree_sitter::Node;
 use super::{
     Binding, Callee, Collector, PendingCall, ROOT, Sink, SourceLocation, This, unparenthesized,
 };
+use crate::analyzer::data_flow::Consumer;
 use crate::analyzer::{frontend::Frontend, functions};
-use crate::models::FunctionInfo;
+use crate::models::{FunctionInfo, Passed};
 
 pub(crate) struct JavaScript;
 
@@ -176,12 +177,24 @@ impl Collector<'_> {
                 }
                 if let Some(arguments) = node.child_by_field_name("arguments") {
                     let mut cursor = arguments.walk();
+                    let mut spread = false;
+                    let mut position = 0;
                     for argument in arguments.named_children(&mut cursor) {
+                        if argument.kind() == "comment" {
+                            continue;
+                        }
+                        spread |= argument.kind() == "spread_element";
+                        let passed = if spread {
+                            Passed::Unknown
+                        } else {
+                            Passed::Position(position)
+                        };
+                        position += 1;
                         let sources = self.sources(argument, scope);
                         if !sources.is_empty() {
                             self.sinks.push(Sink {
                                 sources,
-                                consumer: Some(node.id()),
+                                consumer: Consumer::Call(node.id(), passed),
                             });
                         }
                     }
@@ -271,7 +284,7 @@ impl Collector<'_> {
                     && left.kind() == "identifier"
                 {
                     self.written_nodes.insert(left.id());
-                    self.assignments.push((outer, self.text(left), Some(id)));
+                    self.assign(outer, self.text(left), Some(id), left);
                 }
             }
             "pair" if is_value("value") => {

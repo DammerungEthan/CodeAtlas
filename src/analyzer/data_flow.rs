@@ -11,7 +11,13 @@ use super::{
     SourceLocation,
     calls::{Binding, Collector, unparenthesized},
 };
-use crate::models::{CallSite, CallTarget, Confidence, Flow, FlowKind, ReturnInfo, ReturnKind};
+use crate::{
+    analyzer::frontend::Writes,
+    models::{
+        CallSite, CallTarget, Confidence, Flow, FlowKind, Passed, Reason, ReturnInfo, ReturnKind,
+        Returned, ReturnedFrom, Why,
+    },
+};
 
 /// Longest return summary shown, in characters.
 const MAX_SUMMARY: usize = 60;
@@ -53,8 +59,14 @@ pub(super) struct ValueWrite {
 /// A place that consumes a value directly.
 pub(super) struct Sink {
     pub sources: Vec<Source>,
-    /// The receiving call's node; `None` for a returned value.
-    pub consumer: Option<usize>,
+    pub consumer: Consumer,
+}
+
+pub(super) enum Consumer {
+    /// The receiving call's syntax node, and the argument.
+    Call(usize, Passed),
+    /// Returned by this function.
+    Return(usize),
 }
 
 impl Collector<'_> {
@@ -121,7 +133,7 @@ impl Collector<'_> {
         let sources = self.sources(value, scope);
         self.sinks.push(Sink {
             sources,
-            consumer: None,
+            consumer: Consumer::Return(function),
         });
     }
 
@@ -131,8 +143,8 @@ impl Collector<'_> {
         &self,
         calls: &[CallSite],
         indices: &HashMap<usize, usize>,
-        writes: &HashMap<(Option<usize>, &str), Vec<Option<usize>>>,
-    ) -> Vec<Flow> {
+        writes: &Writes<'_>,
+    ) -> (Vec<Flow>, Vec<Returned>) {
         let mut values: HashMap<(Option<usize>, &str), Vec<&ValueWrite>> = HashMap::new();
         for write in &self.values {
             let declared = self.lookup(write.scope, &write.name).map(|(s, _)| s);
@@ -144,6 +156,7 @@ impl Collector<'_> {
         let returns_value: HashSet<usize> = self.returns.iter().map(|(id, _)| *id).collect();
 
         let mut flows = Vec::new();
+        let mut handed_back: Vec<Returned> = Vec::new();
         // Calls whose result is used, each reported once.
         let mut returned = HashSet::new();
         let mut add_return = |node: usize, variable: Option<&str>, flows: &mut Vec<Flow>| {
@@ -157,9 +170,12 @@ impl Collector<'_> {
             {
                 flows.push(Flow {
                     kind: FlowKind::Return { call },
+                    parameter: None,
+                    argument: None,
                     variable: variable.map(str::to_owned),
                     location: site.location,
                     confidence: site.confidence,
+                    reason: site.reason,
                 });
             }
         };
@@ -173,7 +189,34 @@ impl Collector<'_> {
         }
 
         for sink in &self.sinks {
-            let consumer = sink.consumer.and_then(|node| indices.get(&node).copied());
+            let (consumer, argument) = match &sink.consumer {
+                Consumer::Call(node, argument) => (indices.get(node).copied(), Some(argument)),
+                Consumer::Return(function) => {
+                    for source in &sink.sources {
+                        for (traced, doubt) in self.trace(source, indices, &values, writes) {
+                            let (from, doubt) = match traced {
+                                Traced::Call(call) => {
+                                    (ReturnedFrom::Call(call), calls[call].reason.or(doubt))
+                                }
+                                Traced::Parameter(owner, name) if owner == *function => {
+                                    (ReturnedFrom::Parameter(name), doubt)
+                                }
+                                // A closure returning an outer parameter.
+                                Traced::Parameter(..) => continue,
+                            };
+                            let returned = Returned {
+                                function: *function,
+                                from,
+                                confidence: confidence(doubt),
+                            };
+                            if !handed_back.contains(&returned) {
+                                handed_back.push(returned);
+                            }
+                        }
+                    }
+                    (None, None)
+                }
+            };
             for source in &sink.sources {
                 if let Origin::Call(node) = source.origin {
                     add_return(node, None, &mut flows);
@@ -186,38 +229,33 @@ impl Collector<'_> {
                     Origin::Call(_) => None,
                 };
                 let site = &calls[consumer];
-                let confidence = |certain: bool, producer: Confidence| {
-                    if certain
-                        && producer == Confidence::Resolved
-                        && site.confidence == Confidence::Resolved
-                    {
-                        Confidence::Resolved
-                    } else {
-                        Confidence::Partial
-                    }
-                };
-                for (kind, certain) in self.trace(source, indices, &values, writes) {
-                    let (kind, producer) = match kind {
+                for (kind, doubt) in self.trace(source, indices, &values, writes) {
+                    let (kind, parameter, producer) = match kind {
                         Traced::Call(producer) => (
                             FlowKind::Value { producer, consumer },
-                            calls[producer].confidence,
+                            None,
+                            calls[producer].reason,
                         ),
-                        Traced::Parameter(function) => (
-                            FlowKind::Parameter { function, consumer },
-                            Confidence::Resolved,
-                        ),
+                        Traced::Parameter(function, name) => {
+                            (FlowKind::Parameter { function, consumer }, Some(name), None)
+                        }
                     };
+                    // A doubtful call explains more than what follows from it.
+                    let reason = producer.or(site.reason).or(doubt);
                     flows.push(Flow {
                         kind,
+                        parameter,
+                        argument: argument.cloned(),
                         variable: variable.clone(),
                         location: site.location,
-                        confidence: confidence(certain, producer),
+                        confidence: confidence(reason),
+                        reason,
                     });
                 }
             }
         }
         flows.sort_by_key(|flow| (flow.location.start_line, flow.location.start_column));
-        flows
+        (flows, handed_back)
     }
 
     /// Follows a value back through variables to calls and parameters.
@@ -226,19 +264,20 @@ impl Collector<'_> {
         source: &Source,
         indices: &HashMap<usize, usize>,
         values: &HashMap<(Option<usize>, &str), Vec<&ValueWrite>>,
-        writes: &HashMap<(Option<usize>, &str), Vec<Option<usize>>>,
-    ) -> Vec<(Traced, bool)> {
+        writes: &Writes<'_>,
+    ) -> Vec<(Traced, Option<Reason>)> {
         let mut found = Vec::new();
         let mut visited = HashSet::new();
-        let mut pending = vec![(source, source.certain)];
-        while let Some((source, certain)) = pending.pop() {
+        let several = |certain: bool| (!certain).then(|| Why::OneOfSeveralValues.into());
+        let mut pending = vec![(source, several(source.certain))];
+        while let Some((source, doubt)) = pending.pop() {
             if found.len() >= MAX_ORIGINS {
                 break;
             }
             let (scope, name, position) = match &source.origin {
                 Origin::Call(node) => {
                     if let Some(&call) = indices.get(node) {
-                        found.push((Traced::Call(call), certain));
+                        found.push((Traced::Call(call), doubt));
                     }
                     continue;
                 }
@@ -258,13 +297,20 @@ impl Collector<'_> {
             let key = (Some(declared), name);
             let candidates = values.get(&key).map_or(&[][..], Vec::as_slice);
             let initializers = candidates.iter().filter(|w| w.initializer).count();
-            let write_count = initializers + writes.get(&key).map_or(0, Vec::len);
+            let reassigned = writes.get(&key).map_or(&[][..], Vec::as_slice);
+            let write_count = initializers + reassigned.len();
+            let rewritten = Reason {
+                why: Why::SeveralWrites,
+                line: reassigned.first().and_then(|&(_, line)| line),
+            };
 
             if let Binding::Parameter(function)
             | Binding::Instance(_, function)
             | Binding::ClassReceiver(_, function) = binding
             {
-                found.push((Traced::Parameter(function), certain && write_count == 0));
+                let changed = (write_count > 0).then_some(rewritten);
+                let traced = Traced::Parameter(function, name.to_owned());
+                found.push((traced, doubt.or(changed)));
             }
             let use_function = self.scopes[scope].function;
             for write in candidates {
@@ -275,7 +321,10 @@ impl Collector<'_> {
                 }
                 let sole = write.initializer && write_count == 1;
                 for source in &write.sources {
-                    pending.push((source, certain && source.certain && sole));
+                    let doubt = doubt
+                        .or_else(|| several(source.certain))
+                        .or_else(|| (!sole).then_some(rewritten));
+                    pending.push((source, doubt));
                 }
             }
         }
@@ -285,7 +334,15 @@ impl Collector<'_> {
 
 enum Traced {
     Call(usize),
-    Parameter(usize),
+    Parameter(usize, String),
+}
+
+fn confidence(doubt: Option<Reason>) -> Confidence {
+    if doubt.is_none() {
+        Confidence::Resolved
+    } else {
+        Confidence::Partial
+    }
 }
 
 fn is_logical(node: Node<'_>) -> bool {

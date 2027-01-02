@@ -108,6 +108,16 @@ Al seleccionar un bloque muestra:
 - **Devuelve**: la expresión de cada `return` tal como está escrita, no su valor al ejecutar.
 - **Llamadas y datos** entrantes y salientes, y los retornos.
 
+Una relación que no está resuelta explica debajo **por qué**, con un botón a la línea que lo demuestra cuando la hay.
+
+El botón **Impacto** sustituye las listas por todo lo que puede llegar al nodo seleccionado mediante llamadas, directa o indirectamente, ordenado por distancia. Quienes solo llegan por una llamada parcial o sin resolver aparecen aparte, y en el grafo tienen borde ámbar.
+
+**Camino desde aquí**: púlsalo y haz clic en otra función para ver, llamada a llamada, la cadena más corta entre las dos. Se prefieren las llamadas resueltas. Si solo existe el camino inverso, lo dice.
+
+**seguir**, junto a un parámetro o a Devuelve, ilumina por dónde viaja ese valor: a qué parámetros entra y a quién vuelve. Cuando no se puede saber qué parámetro lo recibe (función externa, argumento con `...`, desestructuración) indica que no se sigue más allá.
+
+**Orden de lectura** recorre las funciones del archivo con Anterior y Siguiente: primero las hojas o primero quien llama.
+
 Los botones `L12` llevan a la línea 12. Los nombres en azul seleccionan esa función.
 
 ## 5. Avisos

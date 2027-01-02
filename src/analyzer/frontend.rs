@@ -8,8 +8,9 @@ use tree_sitter::Node;
 use super::calls::Collector;
 use crate::models::FunctionInfo;
 
-/// Reassignments by `(declaring scope, name)`.
-pub(super) type Writes<'a> = HashMap<(Option<usize>, &'a str), Vec<Option<usize>>>;
+/// Reassignments by `(declaring scope, name)`: the assigned function, if it is
+/// one, and the line, unless it is in a header.
+pub(super) type Writes<'a> = HashMap<(Option<usize>, &'a str), Vec<(Option<usize>, Option<usize>)>>;
 
 /// Where a scope sends a name instead of declaring it.
 pub(super) enum Redirect {

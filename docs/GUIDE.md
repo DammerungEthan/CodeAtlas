@@ -108,6 +108,16 @@ With a block selected it shows:
 - **Returns**: each `return` expression as written, not its run-time value.
 - Incoming and outgoing **calls and data**, and the returns.
 
+A relationship that is not resolved says **why** underneath, with a button to the line that shows it when there is one.
+
+The **Impact** button replaces the lists with everything that can reach the selected node through calls, directly or not, by distance. Callers that only get there through a partial or unresolved call are listed apart, and have an amber border in the graph.
+
+**Path from here**: press it, then click another function to see the shortest chain of calls between them, call by call. Resolved calls are preferred. If only the way back exists, it says so.
+
+**follow**, next to a parameter or to Returns, lights up where that value travels: into which parameters, and back to which callers. Where the receiving parameter cannot be told (external function, spread argument, destructuring) it says it is not followed further.
+
+**Reading order** walks you through the functions of the file with Previous and Next: the leaves first, or whoever calls first.
+
 The `L12` buttons go to line 12. Names in blue select that function.
 
 ## 5. Warnings

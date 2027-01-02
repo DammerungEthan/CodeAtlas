@@ -9,8 +9,8 @@ use eframe::egui::{
 use petgraph::graph::NodeIndex;
 
 use super::{
-    GraphResponse, GraphView, INCOMING, Link, NODE_SIZE, OUTGOING, category_colors, dash_length,
-    edge_color, label, node_text, paint_legend,
+    GraphResponse, GraphView, Link, NODE_SIZE, category_colors, dash_length, edge_color, label,
+    node_text, paint_legend,
 };
 use crate::graph::{
     CodeGraph, EdgeKind,
@@ -385,7 +385,8 @@ impl GraphView {
 
         let crowded = self.links.len() > CROWDED;
         let related = self.related_to(graph, focus);
-        let touches_focus = |link: &Link| focus.is_some_and(|f| f == link.from || f == link.to);
+        let touches_focus = |link: &Link| self.touches(focus, &related, link);
+        let (into, out) = self.related_colors();
         let blocks: Vec<Option<Block>> = graph
             .node_indices()
             .map(|n| {
@@ -505,9 +506,9 @@ impl GraphView {
                     let (width, border) = if selected {
                         (3.0, visuals.strong_text_color())
                     } else if incoming[index] {
-                        (2.5, INCOMING)
+                        (2.5, into)
                     } else if outgoing[index] {
-                        (2.5, OUTGOING)
+                        (2.5, out)
                     } else {
                         (1.0, border)
                     };

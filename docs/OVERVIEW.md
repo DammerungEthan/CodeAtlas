@@ -62,6 +62,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `LICENSE` | MIT license |
 | `CLAUDE.md` | Project specification |
 | `AGENTS.md` | Short guide for coding agents |
+| `CONTRIBUTING.md`, `docs/CONTRIBUTING.es.md` | Guide for contributors, with or without AI |
 | `PROJECT_STATUS.md` | Current state, limitations and verification |
 | `.gitignore` | Files git does not track |
 | `.gitattributes` | Same line endings on Linux and Windows |
@@ -118,6 +119,11 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `renderer/space.rs` | Draws the graph in perspective |
 | `space.rs` | 3D layout and camera |
 | `neighborhood.rs` | Direct neighbors of a node |
+| `impact.rs` | Everything that can reach a node through calls |
+| `path.rs` | Shortest chain of calls between two functions |
+| `value.rs` | Where a parameter or a result travels |
+| `order.rs` | Reading order of the functions |
+| `trail.rs` | What the graph highlights as an answer |
 
 ### `src/services/`: system access
 
@@ -147,6 +153,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `sidebar.rs` | Left panel with the source |
 | `graph_panel.rs` | Central panel: graph and syntax warnings |
 | `inspector.rs` | Bottom panel with details of the selected node |
+| `ask.rs` | Path, followed value and reading order panels |
 | `function_view.rs` | List, gallery and page of each function |
 | `theme.rs` | Dark theme |
 | `about.rs` | About window |
@@ -161,6 +168,7 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `cpp_tests.rs` | C++ analysis |
 | `fixtures/example.cpp` | C++ example |
 | `parser_tests.rs` | Functions, parameters, locations and file loading |
+| `ask_tests.rs` | Why a link is not resolved, impact, paths, followed values and reading order |
 | `follow_tests.rs` | When a variable or a base class is followed, and when not |
 | `graph_tests.rs` | Calls, scoping and graph layout |
 | `data_flow_tests.rs` | Data flow and returns |

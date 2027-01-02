@@ -25,8 +25,8 @@ use eframe::egui;
 use crate::{
     editor::source_view::SourceView,
     ui::{
-        about, function_view, graph_panel, inspector, settings, sidebar, theme, toolbar, welcome,
-        zoom::Zoom,
+        about, ask, function_view, graph_panel, inspector, settings, sidebar, theme, toolbar,
+        welcome, zoom::Zoom,
     },
 };
 
@@ -95,6 +95,10 @@ pub struct Document {
     /// The file on disk is newer than what is shown.
     pub changed: bool,
     pub zoom: Zoom,
+    /// The answer to the path or value question on screen.
+    pub answer: Option<ask::Answer>,
+    /// The reading tour, when one is open.
+    pub tour: Option<ask::Tour>,
 }
 
 impl Document {
@@ -138,6 +142,8 @@ impl Document {
             checked: Instant::now(),
             changed: false,
             zoom: Zoom::default(),
+            answer: None,
+            tour: None,
         })
     }
 

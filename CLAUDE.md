@@ -9,7 +9,7 @@
 **Analyzed languages:** JavaScript (first supported), Python and C++; more languages are planned  
 **GUI:** egui + eframe  
 **Platforms:** Linux and Windows  
-**License:** MIT
+**License:** Apache-2.0 (credits in NOTICE)
 
 ## 1. ROLE
 

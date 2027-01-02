@@ -26,6 +26,7 @@ chmod +x "$work/appimagetool"
 app=$work/CodeAtlas.AppDir
 install -Dm755 target/release/codeatlas "$app/usr/bin/codeatlas"
 install -Dm644 LICENSE "$app/usr/share/licenses/codeatlas/LICENSE"
+install -Dm644 NOTICE "$app/usr/share/licenses/codeatlas/NOTICE"
 install -Dm644 "$here/codeatlas.desktop" "$app/usr/share/applications/codeatlas.desktop"
 install -Dm644 "$here/codeatlas.svg" "$app/usr/share/icons/hicolor/scalable/apps/codeatlas.svg"
 cp "$here/codeatlas.desktop" "$here/codeatlas.svg" "$app/"

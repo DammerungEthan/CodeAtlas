@@ -60,10 +60,10 @@ The contribution is still yours:
 - Run the commands and the application yourself, or have the tool run them and read the real output. Never report a test, a platform or a screenshot that did not happen.
 - Check that the APIs, crates and language rules it mentions exist and behave as it says.
 - Watch for the usual excesses: code for features nobody asked for, rewrites of whole files, new dependencies, tests that only repeat the implementation, or a test weakened to make it pass.
-- Do not paste private code, secrets or personal data into a tool, and only contribute code that you can license under MIT.
+- Do not paste private code, secrets or personal data into a tool, and only contribute code that you can license under Apache 2.0.
 
 Point your tool to [`AGENTS.md`](AGENTS.md), which has the commands, layout and rules in short form. [`CLAUDE.md`](CLAUDE.md) is the full specification. The roadmap in `AGENTS.md` is a list of proposals: agree on a phase in an issue before working on it.
 
 ## License
 
-Contributions are published under the [MIT license](LICENSE).
+Contributions are published under the [Apache 2.0 license](LICENSE), with the credits in [NOTICE](NOTICE).

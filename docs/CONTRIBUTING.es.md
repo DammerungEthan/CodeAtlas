@@ -60,10 +60,10 @@ La contribución sigue siendo tuya:
 - Ejecuta tú los comandos y la aplicación, o haz que la herramienta los ejecute y lee la salida real. Nunca informes de una prueba, plataforma o captura que no haya existido.
 - Comprueba que las API, las bibliotecas y las reglas del lenguaje que menciona existen y funcionan como dice.
 - Vigila los excesos habituales: funciones que nadie pidió, archivos reescritos enteros, dependencias nuevas, pruebas que solo repiten la implementación o una prueba debilitada para que pase.
-- No pegues en la herramienta código privado, secretos ni datos personales, y aporta solo código que puedas licenciar como MIT.
+- No pegues en la herramienta código privado, secretos ni datos personales, y aporta solo código que puedas licenciar como Apache 2.0.
 
 Indica a tu herramienta que lea [`AGENTS.md`](../AGENTS.md), con los comandos, la estructura y las reglas en breve. [`CLAUDE.md`](../CLAUDE.md) es la especificación completa. La hoja de ruta de `AGENTS.md` son propuestas: acuerda una fase en un issue antes de trabajar en ella.
 
 ## Licencia
 
-Las contribuciones se publican bajo la [licencia MIT](../LICENSE).
+Las contribuciones se publican bajo la [licencia Apache 2.0](../LICENSE), con los créditos en [NOTICE](../NOTICE).

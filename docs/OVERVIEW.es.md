@@ -59,7 +59,8 @@ La regla principal es no inventar conexiones: ante la duda, la relación se marc
 | `Cargo.toml` | Nombre del proyecto, versión y dependencias |
 | `Cargo.lock` | Versiones exactas de las dependencias, para compilar siempre igual |
 | `README.md` | Presentación, instalación y límites |
-| `LICENSE` | Licencia MIT |
+| `LICENSE` | Licencia Apache 2.0 |
+| `NOTICE` | Créditos que deben conservar las redistribuciones |
 | `CLAUDE.md` | Especificación del proyecto |
 | `AGENTS.md` | Guía breve para agentes de código |
 | `CONTRIBUTING.md`, `docs/CONTRIBUTING.es.md` | Guía para quien contribuye, con o sin IA |

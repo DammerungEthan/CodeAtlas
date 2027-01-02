@@ -27,7 +27,8 @@ pub fn show(ctx: &egui::Context, open: &mut bool) {
                 "El análisis es estático: tu código nunca se ejecuta ni sale de tu equipo.",
             ));
             ui.separator();
-            ui.label(tr("License: MIT", "Licencia: MIT"));
+            ui.label("© 2026-2027 DammerungEthan, daysunars");
+            ui.label(tr("License: Apache 2.0", "Licencia: Apache 2.0"));
             ui.label(tr(
                 "Built with Rust, egui, Tree-sitter, petgraph and syntect.",
                 "Hecho con Rust, egui, Tree-sitter, petgraph y syntect.",

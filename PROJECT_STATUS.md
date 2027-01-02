@@ -27,7 +27,7 @@
 - Highlighted source view with navigation and node inspector.
 - 3D graph view and per-function views (`docs/VISUALIZATION.md`).
 - Node search, focus on selection, 3D view angles, reload with change detection, drag and drop, zoom per panel.
-- README, project guides in English and Spanish (`docs/`), MIT license, CI.
+- README, project guides in English and Spanish (`docs/`), Apache 2.0 license with NOTICE (MIT up to 0.4.0), CI.
 - Releases with Linux AppImage and archive (glibc 2.28+) and Windows zip.
 
 ## Pending

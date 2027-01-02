@@ -44,7 +44,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           mkdir "$PACKAGE"
-          cp target/release/codeatlas LICENSE README.md "$PACKAGE/"
+          cp target/release/codeatlas LICENSE NOTICE README.md "$PACKAGE/"
           tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
           packaging/linux/build-appimage.sh "$PWD/$PACKAGE.AppImage"
       - name: Package (Windows)
@@ -52,7 +52,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory $env:PACKAGE
-          Copy-Item target/release/codeatlas.exe, LICENSE, README.md $env:PACKAGE
+          Copy-Item target/release/codeatlas.exe, LICENSE, NOTICE, README.md $env:PACKAGE
           Compress-Archive -Path $env:PACKAGE -DestinationPath "$env:PACKAGE.zip"
       - uses: actions/upload-artifact@v7
         with:

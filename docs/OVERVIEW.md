@@ -59,7 +59,8 @@ The main rule is never to invent connections: when in doubt, a relationship is m
 | `Cargo.toml` | Project name, version and dependencies |
 | `Cargo.lock` | Exact dependency versions, for repeatable builds |
 | `README.md` | Introduction, installation and limitations |
-| `LICENSE` | MIT license |
+| `LICENSE` | Apache 2.0 license |
+| `NOTICE` | Credits that redistributions must keep |
 | `CLAUDE.md` | Project specification |
 | `AGENTS.md` | Short guide for coding agents |
 | `CONTRIBUTING.md`, `docs/CONTRIBUTING.es.md` | Guide for contributors, with or without AI |

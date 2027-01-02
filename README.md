@@ -10,7 +10,7 @@ A native desktop app, written in Rust, that turns a **JavaScript**, **Python** o
 
 [![Release](https://img.shields.io/github/v/release/DammerungEthan/CodeAtlas)](https://github.com/DammerungEthan/CodeAtlas/releases/latest)
 [![CI](https://github.com/DammerungEthan/CodeAtlas/actions/workflows/ci.yml/badge.svg)](https://github.com/DammerungEthan/CodeAtlas/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-informational)
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange)
 
@@ -272,4 +272,4 @@ Add a test for any change in analysis behavior (a case in [`tests/corpus`](tests
 
 ## License
 
-[MIT](LICENSE)
+[Apache 2.0](LICENSE). If you redistribute CodeAtlas or a work based on it, keep the credit in [NOTICE](NOTICE). Versions up to 0.4.0 remain under MIT.
